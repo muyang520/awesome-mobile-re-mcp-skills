@@ -11,7 +11,7 @@
   <a href="./configs/">MCP Config Profiles</a> ·
   <a href="./install.py">One-Click Installer & Doctor</a> ·
   <a href="./CHANGELOG.md">Changelog</a> ·
-  <a href="./docs/auto-re-implementation-summary.md">v2.2 Change Summary (Chinese)</a> ·
+  <a href="./docs/auto-re-implementation-summary.md">v2.0-v2.2 Change Record (Chinese)</a> ·
   <a href="./CONTRIBUTING.md">Contributing</a>
 </p>
 

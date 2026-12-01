@@ -11,7 +11,7 @@
   <a href="./configs/">分场景 MCP 配置</a> ·
   <a href="./install.py">一键安装与 Doctor 自检</a> ·
   <a href="./CHANGELOG.md">更新日志</a> ·
-  <a href="./docs/auto-re-implementation-summary.md">2.2 实施总结</a> ·
+  <a href="./docs/auto-re-implementation-summary.md">完整变更记录</a> ·
   <a href="./CONTRIBUTING.md">贡献指南</a>
 </p>
 

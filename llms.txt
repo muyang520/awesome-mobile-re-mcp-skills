@@ -6,7 +6,7 @@
 
 - [Chinese Guide & 50+ MCP Pitfall Matrix (README.md)](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/README.md)
 - [English Guide & 50+ MCP Pitfall Matrix (README_EN.md)](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/README_EN.md)
-- [v2.2 Auto-RE Implementation Summary (Chinese)](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/docs/auto-re-implementation-summary.md)
+- [Complete Change Record from d502113 to v2.2.0 (Chinese)](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/docs/auto-re-implementation-summary.md)
 - [One-Click Installer & Toolchain Doctor (install.py)](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/install.py)
 - [Read-Only Device Preflight Command](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/install.py): `python install.py --device-info [--json]`
 - [Android RE MCP Profile](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/configs/mcp_config.android-re.json)

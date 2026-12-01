@@ -1,6 +1,85 @@
-# v2.2.0 Auto-RE 实施总结
+# 从 d502113 到 v2.2.0 的完整实施记录
 
-本文记录 Awesome Mobile RE MCP & Skills v2.2.0 从“工具和 Skill 清单”升级为“可验证移动端自动逆向闭环”的实现内容、边界和验证方法。
+本文从图片中的审查起点 `d502113`（v2.0 基线）开始，按提交顺序记录到当前 `main` 的 `4ac2bbf`。记录范围覆盖代码、配置、测试、文档、插件清单和 CI；逐行差异仍以 Git 提交为准，本文保证重要功能变更、修复项、验证项和已知边界没有遗漏。
+
+## 0. 起点、提交时间线与完整范围
+
+### 0.1 基线
+
+- 起点：`d502113 feat(v2.0): 8 full-spectrum mobile RE skills, zero-dep binary triage CLIs, install.py --doctor, 50+ MCP matrix, and binary fixture test suite`
+- 图片中看到的下一状态：`afbf012`，相对 `d502113` 新增 3 个提交、29 个文件，`+2465/-501`。
+- 当前状态：`4ac2bbf feat: add evidence-driven mobile auto-RE orchestration (#1)`，相对 `d502113` 共 39 个文件，`+5620/-533`。
+
+### 0.2 提交时间线
+
+| 提交 | 阶段 | 主要内容 |
+| :--- | :--- | :--- |
+| `79c720b` | v2.1.0 主提交 | 依赖锁、多客户端 MCP 生成、安全安装器、严格 Doctor、MCP 握手、编码与异常输入修复、三系统 CI |
+| `10c06f7` | v2.1.0 修复 | Windows IDE 目录监听锁、备份目录隔离、安装事务重试 |
+| `afbf012` | v2.1.0 发布 | Python 3.8 矩阵改到 `ubuntu-22.04`，增加 `cancel-in-progress` |
+| `b8cd714` | 安装器与 Doctor 加固 | 安全升级事务、Codex managed block、profile 工具判定、新增回归测试 |
+| `4d21acc` | CI 维护 | GitHub Actions 升级到当前主版本 |
+| `2f2952c` | 设备预检 | `install.py --device-info [--json]` 只读 Android/Frida/iOS 预检 |
+| `4ac2bbf` | v2.2.0 合并 | Auto-RE 编排、六阶段证据总线、Android/iOS profiles、完整 iOS 流程和本文档 |
+
+### 0.3 v2.1.0：依赖、配置和安装器
+
+- 新增 `configs/dependencies.lock.json`，锁定 PyPI `==`、npm `@x.y.z`、40 位 Git commit SHA、Python/Node 版本、宿主工具版本、scenario profiles 和平台要求。
+- 将 lockfile 中的 `radare2` 最低版本校正为 `>=6.2.6`，与 README 的安装说明和排障基线保持一致。
+- 新增 `install.py --render-mcp`，从 lockfile 生成 Claude/Claude Code、VS Code 和 Codex 配置，消除 `/PATH/TO`、`YOUR_*` 等占位符。
+- 支持 `--auto-device` 注入当前 ADB serial；Codex `config.toml` 使用 managed block，保留用户已有设置并拒绝重复 MCP table。
+- 所有实际场景 profile 限制为最多 5 个活动 MCP Server；`full` 仅作为 11 个 Server 的参考字典，不用于整组常驻。
+- 安装器默认拒绝覆盖用户修改过的 Skill 目录，并输出 SHA-256 文件差异摘要、返回退出码 `2`。
+- `--force` 会创建时间戳备份，再逐文件原子替换；失败时从备份回滚，而不是先移走正在使用的目标目录。
+- `10c06f7` 进一步修复 Windows IDE 目录监听锁，重试短暂的目录占用，并把备份与目标目录隔离。
+- `b8cd714` 加固已有目录升级事务和回滚快照，补齐 Codex managed block 边界测试，避免消费者吃掉落在外面的换行。
+
+### 0.4 v2.1.0：Doctor、MCP 握手和错误处理
+
+- `install.py --doctor --strict --smoke-mcp` 从 lockfile 和所选 profile 推导必需工具，不再只看版本号表面通过。
+- Doctor 检查工具退出码、最低语义版本、Python/Node 引擎、宿主与设备 Frida 版本对齐，以及 JSON-RPC 2.0 `initialize` MCP stdio 握手。
+- 增加平台门禁，例如 `ios-re` / `ios-auto-re` 在非 Darwin 平台不能误报为完整可用。
+- `b8cd714` 补齐 JADX/Java、IDA、Ghidra、LLDB、Xcrun、`r2pm` 等 profile 依赖判定。
+- 所有 CLI 在 Windows 默认编码下显式配置 UTF-8，消除 GBK/cp936 环境中的 `UnicodeDecodeError`。
+- APK/ELF/Mach-O/HTTP 等初筛脚本对空文件、损坏文件、错误参数返回稳定退出码和 `--json` 错误对象，不抛原始 traceback。
+- 新增异常输入回归测试，覆盖非 ZIP APK、截断 ELF、错误 Mach-O magic、空 HTTP packet 和缺失文件。
+
+### 0.5 v2.1.0：Skill 脚本、CI、链接巡检和治理
+
+- 扩充 `apk_packer_detector.py`，维持 18 个商业加固壳和 6 个跨端框架共 24 组签名，并强化 V1/V2/V3/V3.1 签名块解析。
+- 更新 Frida 17 脚本：移除废弃 `Memory.*` 写法，增加 `.overloads`、`byte[]` Hex 序列化、`DexClassLoader` 回退和 ARM64 inline `svc #0` / `svc #0x80` 扫描。
+- 强化 `elf_so_triage.py`、`macho_ipa_triage.py` 和 `http_packet_differ.py` 的跨平台解析、错误处理和结构化输出。
+- 新增 `scripts/check_links.py` 与 `.github/workflows/link_audit.yml`，每周/手动采集 GitHub 仓库 HTTP 可达性快照；该检查只证明链接可达，不等同于 MCP 工具功能验收。
+- 新增 `SECURITY.md`、Issue 模板和 PR 模板，建立版本、变更、漏洞报告和贡献边界。
+- CI 从单一环境扩展到 Ubuntu、Windows、macOS 三系统矩阵，覆盖 Python 3.8/3.11/3.12/3.13、Node/Frida V8 mock、默认 GBK 编码、损坏二进制和 MCP 握手。
+- `afbf012` 将 Python 3.8 放到 `ubuntu-22.04` runner，并启用同分支旧 workflow 的 `cancel-in-progress`；`4d21acc` 将 GitHub Actions 升级到当前主版本。
+- 该阶段测试基线为 9 项，图片中的验证结果是 9/9 通过；Windows 默认环境不再要求额外设置 `PYTHONUTF8`。
+
+### 0.6 设备预检
+
+- `2f2952c` 新增只读 `install.py --device-info [--json]`。
+- Android 输出连接/授权状态、厂商、型号、Android release/SDK、CPU ABI、可调试性、只读 `su` 检测、`/data/local/tmp/frida-server` 是否存在及版本。
+- Frida 部分输出宿主和设备可见性；iOS 部分根据平台说明静态 IPA/Mach-O 可行性与 Darwin 动态分析边界。
+- 无设备或未授权时返回明确 hint，不伪造 serial、package、PID 或 iOS 动态结果。
+- 该命令只读设备属性和工具状态，不安装 Agent、不启动 frida-server、不修改 host 配置。
+
+### 0.7 v2.2.0
+
+- 新增 `mobile-auto-re-orchestrator`，把 APK/IPA 基线、真机 UI、抓包、静态定位、动态真值和独立实现验证串成一条闭环。
+- 新增 `evidence_bus.py`，使用同一 `correlation_id` 强制六阶段：`artifact`、`screen`、`traffic`、`static`、`dynamic`、`verification`。
+- 文件事件记录 path/size/SHA-256；`validate` 对缺失文件、哈希变化、缺阶段、空 expected/actual 和不一致结果返回非零退出码和结构化 JSON。
+- 新增 Android Auto-RE profile（mobile-mcp + ADB + Frida + mitmproxy + JADX）和 Darwin iOS Auto-RE profile（mobile-mcp + Frida + mitmproxy + IDA + LLDB），均不超过 5 个 Server。
+- 新增完整 iOS 参考流程：主程序和嵌入式 Framework 的 FairPlay `cryptid`、Certificate Trust Settings、NSURLSession/AFNetworking/Alamofire Pinning 分流、ObjC/Swift 派发、LLDB ASLR 和 Darwin-only 动态边界。
+- 新增 Claude、VS Code、Codex 三套 Auto-RE 配置，并保持 lockfile 渲染结果与静态提交文件一致。
+- 插件和文档升级到 2.2.0；`llms.txt` 将“live-verified”修正为“HTTP link-audited”，证据总线将“防篡改”修正为准确的“SHA-256 文件完整性校验”。
+- 最终测试扩展到 14 项，覆盖 Auto-RE 证据链、artifact 归属错误、设备契约、安装器回滚、Codex 非破坏写入和插件清单一致性。
+- 最终 GitHub Actions 为 7/7 通过，覆盖 Ubuntu 22.04/最新版、Windows 和 macOS 的 Python 3.8/3.11/3.12/3.13 矩阵。
+
+### 0.8 完整性和未纳入逐行复制的内容
+
+- 上述记录覆盖了 `d502113..4ac2bbf` 中全部 39 个变更文件对应的功能类别。
+- Git 的逐行 diff、历史版本和 commit hash 是原始事实来源；本文不复制数 MB 的二进制 fixture、完整 lockfile 内容和每一行脚本。
+- 图片之后新增的 `b8cd714`、`4d21acc`、`2f2952c` 和 `4ac2bbf` 也已纳入，不只记录图片当时看到的 `afbf012`。
 
 ## 1. 目标与背景
 
