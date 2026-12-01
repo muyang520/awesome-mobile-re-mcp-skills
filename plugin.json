@@ -14,6 +14,6 @@
     "先运行 apk_packer_detector.py 识别目标 APK 的加固壳、V2/V3 签名与跨端框架，再给出脱壳与分析方案",
     "使用 so-jni-triage 与 elf_so_triage.py 分析目标 SO 的 .init_array、RegisterNatives 偏移及加密常量",
     "使用 protocol-sign-reconstruct 对比多组抓包请求并基于 Frida 17 实测向量 1:1 复现签名算法",
-    "使用 mobile-auto-re-orchestrator 把手机屏幕动作、mitmproxy 抓包、JADX 静态定位与 Frida 真值串成可校验证据链"
+    "使用 mobile-auto-re-orchestrator 把目标产物标识、手机屏幕动作、mitmproxy 抓包、JADX/IDA 静态定位与 Frida 真值串成可校验证据链"
   ]
 }

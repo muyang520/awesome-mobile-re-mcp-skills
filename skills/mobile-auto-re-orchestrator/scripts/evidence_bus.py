@@ -29,7 +29,14 @@ REQUIRED_STAGES = (
     "dynamic",
     "verification",
 )
-CORRELATED_STAGES = ("screen", "traffic", "static", "dynamic", "verification")
+CORRELATED_STAGES = (
+    "artifact",
+    "screen",
+    "traffic",
+    "static",
+    "dynamic",
+    "verification",
+)
 
 
 class EvidenceError(Exception):
@@ -159,6 +166,10 @@ def next_event_number(events):
     return highest + 1
 
 
+def event_correlation_id(event):
+    return str(event.get("correlation_id", "")).strip()
+
+
 def build_file_record(source_path, root, event_id, ingest):
     source_path = os.path.abspath(source_path)
     if not os.path.isfile(source_path):
@@ -262,6 +273,7 @@ def command_init(args):
         "case_id": case_id,
         "target": target_record,
         "required_stages": list(REQUIRED_STAGES),
+        "correlated_stages": list(CORRELATED_STAGES),
     }
 
 
@@ -352,7 +364,7 @@ def validate_case(root):
         else:
             stage_events[stage].append(event)
 
-        correlation_id = str(event.get("correlation_id", "")).strip()
+        correlation_id = event_correlation_id(event)
         if not correlation_id:
             errors.append(
                 {
@@ -411,7 +423,7 @@ def validate_case(root):
         checks = [
             event
             for event in stage_events["verification"]
-            if event.get("correlation_id") == correlation_id
+            if event_correlation_id(event) == correlation_id
         ]
         passing = [event for event in checks if verification_passed(event)]
         if passing:
@@ -428,6 +440,7 @@ def validate_case(root):
         "case_id": case.get("case_id"),
         "event_count": len(events),
         "required_stages": list(REQUIRED_STAGES),
+        "correlated_stages": list(CORRELATED_STAGES),
         "observed_stages": {stage: len(stage_events[stage]) for stage in REQUIRED_STAGES},
         "missing_stages": missing_stages,
         "verified_correlation_ids": verified_correlation_ids,
@@ -449,7 +462,7 @@ def command_list(args):
         events = [
             event
             for event in events
-            if event.get("correlation_id") == args.correlation_id
+            if event_correlation_id(event) == args.correlation_id.strip()
         ]
     if args.stage:
         events = [event for event in events if event.get("stage") == args.stage]

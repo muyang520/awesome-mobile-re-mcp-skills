@@ -11,6 +11,7 @@
   <a href="./configs/">分场景 MCP 配置</a> ·
   <a href="./install.py">一键安装与 Doctor 自检</a> ·
   <a href="./CHANGELOG.md">更新日志</a> ·
+  <a href="./docs/auto-re-implementation-summary.md">2.2 实施总结</a> ·
   <a href="./CONTRIBUTING.md">贡献指南</a>
 </p>
 
@@ -102,7 +103,7 @@ flowchart LR
 | **06** | **[`anti-analysis-bypass`](./skills/anti-analysis-bypass/SKILL.md)** | [`frida17_anti_detect_probe.js`](./skills/anti-analysis-bypass/scripts/frida17_anti_detect_probe.js) | **反调试、反 Frida 与环境风控无损探针**：3 秒定位退前拉起的监控线程（`pthread_create` `mod!offset`）、敏感文件扫描（`/proc/self/maps`）及内联 `svc #0` / `svc #0x80` 系统调用字节码特征，客观划清软件检测与硬件 TEE Key Attestation 的真实边界。 |
 | **07** | **[`il2cpp-hermes-miniapp`](./skills/il2cpp-hermes-miniapp/SKILL.md)** | 联动 `apk_packer_detector.py` | **三大非原生跨端引擎逆向**：覆盖 **Unity IL2CPP**（`global-metadata.dat` `AF 1B B1 FA` 加密校验、`Il2CppDumper` 与 `frida-il2cpp-bridge`）、**React Native Hermes**（`.hbc` 字节码魔数识别与反编译）及小程序/UniApp 解包流。 |
 | **08** | **[`protocol-sign-reconstruct`](./skills/protocol-sign-reconstruct/SKILL.md)** | [`http_packet_differ.py`](./skills/protocol-sign-reconstruct/scripts/http_packet_differ.py) | **HTTP 接口签名差分与 1:1 真值对账还原**：自动对比多组抓包请求，按位长与熵特征分类时间戳、UUID、MD5/SHA256/AES 字段；强制用 Frida 实测向量通过 Python `assert actual == expected` 做字节级校验收尾。 |
-| **09** | **[`mobile-auto-re-orchestrator`](./skills/mobile-auto-re-orchestrator/SKILL.md)** | [`evidence_bus.py`](./skills/mobile-auto-re-orchestrator/scripts/evidence_bus.py)<br>[完整 iOS 全流程](./skills/mobile-auto-re-orchestrator/references/ios-full-flow.md) | **Android / iOS 真机 UI × 抓包 × 静态 × 动态证据闭环**：用同一 `correlation_id` 关联屏幕截图、受控点击、mitmproxy 流量、ADB/Frida 或 iOS 设备/PID、JADX/IDA 定位和 Frida 真值；iOS 额外强制 FairPlay 门禁、嵌入式 Framework 复检、证书信任、NSURLSession Pinning 分流及 LLDB ASLR；文件做 SHA-256 防篡改，缺少任一阶段或 `expected != actual` 时只报告未完成。 |
+| **09** | **[`mobile-auto-re-orchestrator`](./skills/mobile-auto-re-orchestrator/SKILL.md)** | [`evidence_bus.py`](./skills/mobile-auto-re-orchestrator/scripts/evidence_bus.py)<br>[完整 iOS 全流程](./skills/mobile-auto-re-orchestrator/references/ios-full-flow.md) | **Android / iOS 真机 UI × 抓包 × 静态 × 动态证据闭环**：用同一 `correlation_id` 关联 APK/IPA 基线、屏幕截图、受控点击、mitmproxy 流量、ADB/Frida 或 iOS 设备/PID、JADX/IDA 定位和 Frida 真值；iOS 额外强制 FairPlay 门禁、嵌入式 Framework 复检、证书信任、NSURLSession Pinning 分流及 LLDB ASLR；文件做 SHA-256 完整性校验，缺少任一阶段或 `expected != actual` 时只报告未完成。 |
 
 ---
 

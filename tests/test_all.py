@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Production-Grade Test & Regression Suite for Awesome Mobile RE MCP & Skills v2.2.0.
 
-Covers all 14 audit dimensions:
+Covers all 11 audit dimensions:
 1. Lockfile (`dependencies.lock.json`), placeholder-free configs (`<=5` per scenario), and multi-client (`claude`, `vscode`, `codex` TOML) parity
 2. All 9 `SKILL.md` frontmatters, relative links, and exact packer/framework signature counts (`18` + `6`)
 3. Frida 17 JS syntax (`node --check`), zero deprecated `Memory.*` APIs, AND live V8 mock runtime execution of all 4 scripts
@@ -12,7 +12,7 @@ Covers all 14 audit dimensions:
 8. Strict Doctor (`--strict` non-zero exit when requirement missing) & JSON-RPC 2.0 MCP stdio handshake smoke test
 9. Markdown relative links, GFM TOC anchors, external link snapshot completeness, and zero commercial/promo strings
 10. Read-only Android/Frida target inventory parsing, mobile-platform contracts, and no-device honesty
-11. Auto-RE evidence bus closure, SHA-256 tamper detection, correlation linking, and structured JSON failures
+11. Auto-RE evidence bus closure, SHA-256 file-integrity detection, correlation linking, and structured JSON failures
 """
 import glob
 import importlib.util
@@ -57,7 +57,7 @@ def env_without_pythonutf8():
     return env
 
 
-class TestRepositoryV21(unittest.TestCase):
+class TestRepositoryV22(unittest.TestCase):
     def test_01_lockfile_no_placeholders_and_multiclient_parity(self):
         lock_path = os.path.join(REPO_ROOT, "configs", "dependencies.lock.json")
         lock = json.loads(read_text(lock_path))
@@ -900,6 +900,7 @@ class TestRepositoryV21(unittest.TestCase):
             )
             self.assertTrue(init["ok"])
             self.assertEqual(init["target"]["size"], os.path.getsize(target))
+            self.assertEqual(init["correlated_stages"], list(init["required_stages"]))
 
             correlation = "journey-login-01"
             append(root, "artifact", "apk-baseline", correlation, target)
@@ -928,6 +929,7 @@ class TestRepositoryV21(unittest.TestCase):
             self.assertEqual(complete["missing_stages"], [])
             self.assertEqual(complete["verified_correlation_ids"], [correlation])
             self.assertEqual(complete["event_count"], 7)
+            self.assertEqual(complete["correlated_stages"], complete["required_stages"])
 
             listed = run_bus("list", "--root", root, "--correlation-id", correlation)
             self.assertEqual(listed["event_count"], 7)
@@ -983,6 +985,36 @@ class TestRepositoryV21(unittest.TestCase):
             empty_match = run_bus("validate", "--root", root, expected_code=1)
             self.assertFalse(empty_match["complete"])
             self.assertEqual(empty_match["verified_correlation_ids"], [])
+
+        with tempfile.TemporaryDirectory() as td:
+            root = os.path.join(td, "evidence-artifact-mismatch")
+            run_bus("init", "--root", root, "--case-id", "case-artifact-mismatch")
+            correlation = "journey-no-artifact"
+            append(
+                root,
+                "artifact",
+                "foreign-apk-baseline",
+                "journey-foreign-artifact",
+                data={"package": "com.example.other"},
+            )
+            append(root, "screen", "screenshot", correlation, data={"screen": "account-page"})
+            append(root, "traffic", "http-window", correlation, data={"path": "/api/account"})
+            append(root, "static", "jadx-call-site", correlation, data={"method": "sign"})
+            append(root, "dynamic", "frida-vector", correlation, data={"plaintext": "demo"})
+            append(
+                root,
+                "verification",
+                "exact-match",
+                correlation,
+                data={"expected": "abc123", "actual": "abc123"},
+            )
+            artifact_mismatch = run_bus("validate", "--root", root, expected_code=1)
+            self.assertFalse(artifact_mismatch["complete"])
+            self.assertNotIn("artifact", artifact_mismatch["missing_stages"])
+            self.assertEqual(
+                artifact_mismatch["incomplete_correlations"][correlation],
+                ["artifact"],
+            )
 
         with tempfile.TemporaryDirectory() as td:
             root = os.path.join(td, "evidence-bad-json")

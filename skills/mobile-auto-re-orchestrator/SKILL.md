@@ -14,8 +14,8 @@ fully automated without human authorization. Login, OTP, CAPTCHA, payment confir
 and unknown high-risk business decisions require an explicit human checkpoint.
 
 The unit of work is a **correlation** identified by `correlation_id`. A correlation is complete only when the
-same user journey has linked screen evidence, network evidence, static location, dynamic ground truth, and a
-passing 1:1 verification record.
+same user journey has linked target-artifact identity, screen evidence, network evidence, static location,
+dynamic ground truth, and a passing 1:1 verification record.
 
 For an iOS target, read [the complete iOS full-flow reference](./references/ios-full-flow.md) before Phase 1.
 It covers the IPA/FairPlay gate, embedded-framework rechecks, iOS Certificate Trust Settings, NSURLSession pinning,
@@ -95,10 +95,12 @@ python skills/mobile-auto-re-orchestrator/scripts/evidence_bus.py validate \
   --root evidence/case-001
 ```
 
-`validate` exits `0` only when one correlation contains all five correlated stages and at least one passing
+`validate` exits `0` only when one correlation contains all six correlated stages and at least one passing
 verification with non-empty, exactly equal `expected` and `actual` values. It exits `1` for incomplete evidence or
 hash mismatch. It exits `2` for malformed case/event JSON.
 Every file-backed event is SHA-256 checked; changing an ingested screenshot, capture, or hook log invalidates the case.
+These hashes are file-integrity records, not a signature over `events.jsonl`; protect or archive the evidence
+directory with separate access controls when provenance against a malicious local editor is required.
 
 ## Phase 0: Intake and Scope Gate
 

@@ -11,6 +11,7 @@
   <a href="./configs/">MCP Config Profiles</a> ·
   <a href="./install.py">One-Click Installer & Doctor</a> ·
   <a href="./CHANGELOG.md">Changelog</a> ·
+  <a href="./docs/auto-re-implementation-summary.md">v2.2 Change Summary (Chinese)</a> ·
   <a href="./CONTRIBUTING.md">Contributing</a>
 </p>
 
@@ -83,7 +84,7 @@ Every bundled Python tool uses **100% Python 3 standard library** (runs on Windo
 | **06** | **[`anti-analysis-bypass`](./skills/anti-analysis-bypass/SKILL.md)** | [`frida17_anti_detect_probe.js`](./skills/anti-analysis-bypass/scripts/frida17_anti_detect_probe.js) | Non-destructive telemetry logging `pthread_create` (`mod!offset`), `/proc/self/*` `openat` callers, and inline `svc #0` / `svc #0x80` syscalls, plus honest TEE Key Attestation hardware boundaries. |
 | **07** | **[`il2cpp-hermes-miniapp`](./skills/il2cpp-hermes-miniapp/SKILL.md)** | Works with `apk_packer_detector.py` | Dedicated workflows for **Unity IL2CPP** (`global-metadata.dat` magic gate, `Il2CppDumper`, `frida-il2cpp-bridge`), **React Native Hermes** (`.hbc` bytecode `c6 1f bc 03` decompilation), and Hybrid/Mini-Program bundles. |
 | **08** | **[`protocol-sign-reconstruct`](./skills/protocol-sign-reconstruct/SKILL.md)** | [`http_packet_differ.py`](./skills/protocol-sign-reconstruct/scripts/http_packet_differ.py) | Diffs 2+ raw HTTP captures to classify timestamps, UUIDs, and 128/160/256-bit signatures, enforcing 1:1 Frida test-vector verification (`assert actual == expected`) in standalone Python. |
-| **09** | **[`mobile-auto-re-orchestrator`](./skills/mobile-auto-re-orchestrator/SKILL.md)** | [`evidence_bus.py`](./skills/mobile-auto-re-orchestrator/scripts/evidence_bus.py)<br>[Full iOS flow](./skills/mobile-auto-re-orchestrator/references/ios-full-flow.md) | Links Android/iOS real-device screenshots/actions, bounded mitmproxy traffic, ADB/Frida or iOS device/process identity, JADX/IDA locations, and Frida vectors under one `correlation_id`; the iOS branch adds the FairPlay gate, embedded-framework rechecks, Certificate Trust Settings, NSURLSession pinning triage, Objective-C/Swift dispatch, and LLDB ASLR. SHA-256 protects every file and `validate` refuses to mark a run complete without a passing `expected == actual` gate. |
+| **09** | **[`mobile-auto-re-orchestrator`](./skills/mobile-auto-re-orchestrator/SKILL.md)** | [`evidence_bus.py`](./skills/mobile-auto-re-orchestrator/scripts/evidence_bus.py)<br>[Full iOS flow](./skills/mobile-auto-re-orchestrator/references/ios-full-flow.md) | Links APK/IPA baseline identity, Android/iOS real-device screenshots/actions, bounded mitmproxy traffic, ADB/Frida or iOS device/process identity, JADX/IDA locations, and Frida vectors under one `correlation_id`; the iOS branch adds the FairPlay gate, embedded-framework rechecks, Certificate Trust Settings, NSURLSession pinning triage, Objective-C/Swift dispatch, and LLDB ASLR. SHA-256 records cover each referenced evidence file, and `validate` refuses to mark a run complete without a passing `expected == actual` gate. |
 
 ---
 

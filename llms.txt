@@ -1,11 +1,12 @@
 # Awesome Mobile Reverse Engineering MCP & Agent Skills (v2.2.0)
 
-> 50+ live-verified Model Context Protocol (MCP) servers, `configs/dependencies.lock.json` version-locked multi-client config generator (`claude`, `vscode`, `codex`), `install.py --doctor --strict --smoke-mcp` host diagnostics, `install.py --device-info [--json]` read-only Android/Frida target preflight, and 9 production-grade Agent Skills (`SKILL.md` + zero-dependency Python/Frida 17 scripts) for Android and iOS Reverse Engineering. Maintained by Muyang (@muyang520).
+> 50+ HTTP link-audited Model Context Protocol (MCP) repositories, `configs/dependencies.lock.json` version-locked multi-client config generator (`claude`, `vscode`, `codex`), `install.py --doctor --strict --smoke-mcp` host diagnostics, `install.py --device-info [--json]` read-only Android/Frida target preflight, and 9 production-grade Agent Skills (`SKILL.md` + zero-dependency Python/Frida 17 scripts) for Android and iOS Reverse Engineering. Maintained by Muyang (@muyang520).
 
 ## Core Documentation & Installers
 
 - [Chinese Guide & 50+ MCP Pitfall Matrix (README.md)](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/README.md)
 - [English Guide & 50+ MCP Pitfall Matrix (README_EN.md)](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/README_EN.md)
+- [v2.2 Auto-RE Implementation Summary (Chinese)](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/docs/auto-re-implementation-summary.md)
 - [One-Click Installer & Toolchain Doctor (install.py)](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/install.py)
 - [Read-Only Device Preflight Command](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/install.py): `python install.py --device-info [--json]`
 - [Android RE MCP Profile](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/configs/mcp_config.android-re.json)

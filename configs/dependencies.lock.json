@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "locked_at": "2026-11-30",
+  "locked_at": "2026-12-01",
   "toolchain": {
     "python": {
       "binaries": ["python", "python3"],
