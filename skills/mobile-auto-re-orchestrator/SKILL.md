@@ -3,7 +3,7 @@ name: mobile-auto-re-orchestrator
 description: >-
   Orchestrates an authorized, evidence-driven Android or iOS reverse-engineering loop across APK/IPA intake,
   real-device screen reading and controlled taps, mitmproxy traffic capture, logcat/device logs, JADX/IDA static pivots,
-  Frida ground-truth vectors, and a mandatory 1:1 expected-versus-actual verification gate.
+  FairPlay and ARM64/LLDB pivots, Frida ground-truth vectors, and a mandatory 1:1 expected-versus-actual verification gate.
   Use when an agent must operate a test device end to end instead of only running isolated reverse-engineering tools.
 ---
 
@@ -17,6 +17,11 @@ The unit of work is a **correlation** identified by `correlation_id`. A correlat
 same user journey has linked screen evidence, network evidence, static location, dynamic ground truth, and a
 passing 1:1 verification record.
 
+For an iOS target, read [the complete iOS full-flow reference](./references/ios-full-flow.md) before Phase 1.
+It covers the IPA/FairPlay gate, embedded-framework rechecks, iOS Certificate Trust Settings, NSURLSession pinning,
+Objective-C/Swift and LLDB ground truth, and the platform boundary. The summary below is shared orchestration logic;
+the iOS reference is the authoritative iOS procedure.
+
 ## Non-Negotiable Rules
 
 1. Confirm written authorization, target package/bundle ID, test account, and allowed data scope before touching the device.
@@ -27,6 +32,15 @@ passing 1:1 verification record.
 6. Do not declare a signature, token, encryption routine, or protocol field reconstructed unless `expected == actual` in the recorded verification event.
 7. If the evidence bus reports incomplete, stop and report the missing stage. Do not fill gaps with plausible guesses.
 8. Re-authentication and consent gates stay with the human. An agent may prepare the action, but must not silently impersonate the user.
+
+## Platform Boundary
+
+- Android full dynamic flow requires an authorized Android target visible to ADB/Frida plus the host-side tools in
+  the `android-auto-re` profile.
+- iOS full dynamic flow requires macOS/Xcode, an authorized test device, and either an approved jailbroken
+  `frida-server`, an authorized Gadget-injected test build, or equivalent instrumentation. Ordinary non-jailbroken
+  App Store installs do not automatically meet this condition.
+- Windows and Linux may perform IPA/Mach-O static triage, but must not claim iOS dynamic evidence.
 
 ## Evidence Bus
 
@@ -94,8 +108,11 @@ Collect without attaching to the app:
 - Host OS, `python install.py --device-info --json`, device serial, transport, OS version, and root/jailbreak status.
 - Written authorization, permitted accounts, allowed domains, and data classes that must not be copied.
 
-Append the result as `artifact`. If no authorized target is visible, stop with the device inventory instead of
-inventing a device or package.
+Android intake may use package metadata and the APK signer. iOS intake must run
+`python skills/ios-macho-re/scripts/macho_ipa_triage.py Target.ipa --json`; `cryptid=1` blocks static
+decompilation. The helper scans the main executable only, so recheck each relevant embedded framework executable
+separately after decryption. Append the result as `artifact`. If no authorized target is visible, stop with the
+device inventory instead of inventing a device, bundle ID, or process.
 
 ## Phase 1: Screen and Process Baseline
 
@@ -104,13 +121,15 @@ Mount the applicable `mobile-auto-re` profile:
 - Android: `mobile-mcp`, `adb`, `frida`, `mitmproxy-mcp`, `jadx-mcp-server`.
 - iOS: `mobile-mcp`, `frida`, `mitmproxy-mcp`, `ida-pro-mcp`, `lldb-mcp`.
 
-Use `mobile-mcp` to read the current accessibility tree and screenshot. Use ADB to collect only the target PID,
-foreground package/activity, package metadata, and a short log window. Record:
+Use `mobile-mcp` to read the current accessibility tree and screenshot. Record:
 
 - Screenshot and accessibility summary as `screen`.
-- PID, package, foreground activity, device serial, and process start time as `data`.
+- PID, package/bundle ID, foreground activity or app state, device serial, and process start time as `data`.
 
-Do not treat a screenshot title or unverified OCR as the package name. Confirm it from structured device metadata.
+Android: use ADB to collect only the target PID, foreground package/activity, package metadata, and a short log
+window. iOS: collect `frida-ls-devices`, `frida-ps -Uai`, bundle ID, executable path, main module base, and
+iOS/simulator/jailbreak/Gadget state. Do not treat a screenshot title or unverified OCR as the package or bundle ID.
+Confirm it from structured device metadata or `Info.plist`.
 
 ## Phase 2: Controlled User Journey
 
@@ -143,7 +162,10 @@ Export a bounded request/response set, not the entire proxy history. Append `tra
 - start/end capture times and filter expression.
 
 If transport is TLS-pinned or Flutter BoringSSL, pivot to `flutter-https-capture`; if it is native, pivot to
-`anti-analysis-bypass` or `so-jni-triage`. Missing traffic stays missing; never synthesize packet fields.
+`anti-analysis-bypass` or `so-jni-triage`. On iOS, the human must explicitly enable the mitmproxy CA under
+`Settings -> General -> About -> Certificate Trust Settings`; inspect `NSURLSession:didReceiveChallenge:completionHandler:`,
+`SecTrustEvaluateWithError`, AFNetworking/Alamofire, and embedded framework trust stacks. Missing traffic stays
+missing; never synthesize packet fields.
 
 ## Phase 4: Static Location
 
@@ -158,7 +180,8 @@ Android with JADX:
 iOS with IDA/Ghidra:
 
 - Search `setValue:forHTTPHeaderField:`, `allHTTPHeaderFields`, endpoint constants, and xrefs.
-- Record image base, function address, ASLR slide, demangled selector/symbol, and caller chain.
+- Run `macho_ipa_triage.py` against each relevant framework executable, not only the main app binary.
+- Record image/framework, static function address, ASLR slide, demangled selector/symbol, and caller chain.
 
 Append `static` with a bounded code slice or symbol reference. Do not dump a whole decompiled package.
 
@@ -174,6 +197,11 @@ Attach only after the static boundary is identified. For a hash/cipher boundary,
 Use the matching `android-frida-hook`, `so-jni-triage`, `ios-macho-re`, or `protocol-sign-reconstruct` workflow.
 Append `dynamic` with a small JSON/JSONL vector and the hook script SHA-256. If attach crashes the app, record the
 crash window and pivot to `anti-analysis-bypass`; do not hide the failed attempt.
+
+iOS ARM64 method arguments are `x0=self`, `x1=_cmd`, and `x2..x7=args`. Identify Swift static/direct dispatch
+separately and hook native functions by module base plus offset. With LLDB, run `image list -o -f` and calculate
+`runtime_address = static_address + aslr_slide`. Record PID, module base, hook target, ASLR slide, script hash,
+plaintext, key/IV/nonce, expected wire output, and timestamp in `dynamic`.
 
 ## Phase 6: Verification Gate
 
@@ -214,5 +242,8 @@ Report only what the validated case proves:
 6. Dynamic vector and hook script hash.
 7. Verification command and result.
 8. Limitations: human checkpoints, anti-tamper boundaries, unobserved protocols, missing coverage, and failed attempts.
+
+For iOS, the report must also state FairPlay state for the main executable and relevant frameworks, iOS device and
+instrumentation mode, Objective-C/Swift boundary, LLDB ASLR slide when used, and whether the host was Darwin.
 
 If the bus is incomplete, the final status is **INCOMPLETE**, not "probably solved".

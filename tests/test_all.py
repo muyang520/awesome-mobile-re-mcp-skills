@@ -68,6 +68,7 @@ class TestRepositoryV21(unittest.TestCase):
         self.assertIn("python", lock["toolchain"])
         self.assertIn("node", lock["toolchain"])
         self.assertEqual(lock["profile_requirements"]["ios-re"]["platforms"], ["Darwin"])
+        self.assertEqual(lock["profile_requirements"]["ios-auto-re"]["platforms"], ["Darwin"])
         self.assertEqual(lock["servers"]["radare2"]["requires"]["radare2"], ">=6.2.6")
         self.assertEqual(lock["servers"]["cyberchef"]["requires"]["node"], ">=24.0.0,<27.0.0")
 
@@ -101,8 +102,10 @@ class TestRepositoryV21(unittest.TestCase):
             ("full", "claude", os.path.join(REPO_ROOT, "configs", "mcp_config.full.json")),
             ("android-re", "vscode", os.path.join(REPO_ROOT, "configs", "vscode", "mcp.android-re.json")),
             ("android-auto-re", "vscode", os.path.join(REPO_ROOT, "configs", "vscode", "mcp.android-auto-re.json")),
+            ("ios-auto-re", "vscode", os.path.join(REPO_ROOT, "configs", "vscode", "mcp.ios-auto-re.json")),
             ("android-re", "codex", os.path.join(REPO_ROOT, "configs", "codex", "config.android-re.toml")),
             ("android-auto-re", "codex", os.path.join(REPO_ROOT, "configs", "codex", "config.android-auto-re.toml")),
+            ("ios-auto-re", "codex", os.path.join(REPO_ROOT, "configs", "codex", "config.ios-auto-re.toml")),
         ]
         for prof, client, committed_path in checks:
             rendered = subprocess.check_output(
@@ -127,6 +130,27 @@ class TestRepositoryV21(unittest.TestCase):
             for rel in re.findall(r"\]\((\./[^)#]+)\)", txt):
                 resolved = os.path.normpath(os.path.join(os.path.dirname(smd), rel))
                 self.assertTrue(os.path.exists(resolved), f"Broken link {rel} in {smd}")
+
+        orchestrator_dir = os.path.join(REPO_ROOT, "skills", "mobile-auto-re-orchestrator")
+        orchestrator_skill = read_text(os.path.join(orchestrator_dir, "SKILL.md"))
+        ios_flow = read_text(os.path.join(orchestrator_dir, "references", "ios-full-flow.md"))
+        self.assertIn("./references/ios-full-flow.md", orchestrator_skill)
+        for required in [
+            "macho_ipa_triage.py",
+            "cryptid",
+            "Certificate Trust Settings",
+            "NSURLSession",
+            "setValue:forHTTPHeaderField:",
+            "image list -o -f",
+            "mobile-mcp",
+            "frida-ls-devices",
+            "frida-ps -Uai",
+            "artifact",
+            "traffic",
+            "dynamic",
+            "verification",
+        ]:
+            self.assertIn(required, ios_flow, f"Missing iOS full-flow contract: {required}")
 
         # Verify exact packer (18) & framework (6) signature counts match README claims
         apk_script = os.path.join(REPO_ROOT, "skills", "android-dex-unpacking", "scripts", "apk_packer_detector.py")

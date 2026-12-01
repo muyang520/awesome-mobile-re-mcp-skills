@@ -12,6 +12,7 @@
 - [iOS RE MCP Profile](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/configs/mcp_config.ios-re.json)
 - [Android Auto-RE MCP Profile](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/configs/mcp_config.android-auto-re.json)
 - [iOS Auto-RE MCP Profile](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/configs/mcp_config.ios-auto-re.json)
+- [Full iOS Auto-RE Flow](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/skills/mobile-auto-re-orchestrator/references/ios-full-flow.md)
 - [Native SO / OLLVM / Crypto MCP Profile](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/configs/mcp_config.so-ollvm-crypto.json)
 
 ## 9 Original Mobile Reverse Engineering Agent Skills & Bundled Scripts
@@ -24,7 +25,7 @@
 6. [anti-analysis-bypass](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/skills/anti-analysis-bypass/SKILL.md) + `scripts/frida17_anti_detect_probe.js`: Non-destructive `pthread_create`, `openat`, and inline `svc #0` / `svc #0x80` telemetry plus TEE Key Attestation hardware boundary guidance.
 7. [il2cpp-hermes-miniapp](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/skills/il2cpp-hermes-miniapp/SKILL.md): Unity IL2CPP (`global-metadata.dat` encryption gate, `Il2CppDumper`, `frida-il2cpp-bridge`), React Native Hermes (`.hbc` bytecode), and Mini-Program/Hybrid workflows.
 8. [protocol-sign-reconstruct](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/skills/protocol-sign-reconstruct/SKILL.md) + `scripts/http_packet_differ.py`: Multi-packet differential header/body classifier and mandatory 1:1 Frida test-vector Python verification (`assert actual == expected`).
-9. [mobile-auto-re-orchestrator](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/skills/mobile-auto-re-orchestrator/SKILL.md) + `scripts/evidence_bus.py`: `correlation_id` evidence timeline for APK/IPA intake, real-device UI actions/screenshots, bounded mitmproxy traffic, JADX/IDA static pivots, Frida ground truth, SHA-256 integrity checks, and a completion gate that rejects missing stages or `expected != actual`.
+9. [mobile-auto-re-orchestrator](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/skills/mobile-auto-re-orchestrator/SKILL.md) + `scripts/evidence_bus.py`: `correlation_id` evidence timeline for APK/IPA intake, real-device UI actions/screenshots, bounded mitmproxy traffic, JADX/IDA static pivots, Frida ground truth, SHA-256 integrity checks, and a completion gate that rejects missing stages or `expected != actual`. The [full iOS flow](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/skills/mobile-auto-re-orchestrator/references/ios-full-flow.md) adds FairPlay and embedded-framework gates, Certificate Trust Settings, NSURLSession pinning triage, Objective-C/Swift dispatch, LLDB ASLR, and Darwin-only dynamic boundaries.
 
 ## Maintainer
 

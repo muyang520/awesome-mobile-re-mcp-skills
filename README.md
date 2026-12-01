@@ -102,7 +102,7 @@ flowchart LR
 | **06** | **[`anti-analysis-bypass`](./skills/anti-analysis-bypass/SKILL.md)** | [`frida17_anti_detect_probe.js`](./skills/anti-analysis-bypass/scripts/frida17_anti_detect_probe.js) | **反调试、反 Frida 与环境风控无损探针**：3 秒定位退前拉起的监控线程（`pthread_create` `mod!offset`）、敏感文件扫描（`/proc/self/maps`）及内联 `svc #0` / `svc #0x80` 系统调用字节码特征，客观划清软件检测与硬件 TEE Key Attestation 的真实边界。 |
 | **07** | **[`il2cpp-hermes-miniapp`](./skills/il2cpp-hermes-miniapp/SKILL.md)** | 联动 `apk_packer_detector.py` | **三大非原生跨端引擎逆向**：覆盖 **Unity IL2CPP**（`global-metadata.dat` `AF 1B B1 FA` 加密校验、`Il2CppDumper` 与 `frida-il2cpp-bridge`）、**React Native Hermes**（`.hbc` 字节码魔数识别与反编译）及小程序/UniApp 解包流。 |
 | **08** | **[`protocol-sign-reconstruct`](./skills/protocol-sign-reconstruct/SKILL.md)** | [`http_packet_differ.py`](./skills/protocol-sign-reconstruct/scripts/http_packet_differ.py) | **HTTP 接口签名差分与 1:1 真值对账还原**：自动对比多组抓包请求，按位长与熵特征分类时间戳、UUID、MD5/SHA256/AES 字段；强制用 Frida 实测向量通过 Python `assert actual == expected` 做字节级校验收尾。 |
-| **09** | **[`mobile-auto-re-orchestrator`](./skills/mobile-auto-re-orchestrator/SKILL.md)** | [`evidence_bus.py`](./skills/mobile-auto-re-orchestrator/scripts/evidence_bus.py) | **真机 UI × 抓包 × 静态 × 动态证据闭环**：用同一 `correlation_id` 关联屏幕截图、受控点击、mitmproxy 流量、logcat/PID、JADX/IDA 定位和 Frida 真值；文件做 SHA-256 防篡改，缺少任一阶段或 `expected != actual` 时只报告未完成。 |
+| **09** | **[`mobile-auto-re-orchestrator`](./skills/mobile-auto-re-orchestrator/SKILL.md)** | [`evidence_bus.py`](./skills/mobile-auto-re-orchestrator/scripts/evidence_bus.py)<br>[完整 iOS 全流程](./skills/mobile-auto-re-orchestrator/references/ios-full-flow.md) | **Android / iOS 真机 UI × 抓包 × 静态 × 动态证据闭环**：用同一 `correlation_id` 关联屏幕截图、受控点击、mitmproxy 流量、ADB/Frida 或 iOS 设备/PID、JADX/IDA 定位和 Frida 真值；iOS 额外强制 FairPlay 门禁、嵌入式 Framework 复检、证书信任、NSURLSession Pinning 分流及 LLDB ASLR；文件做 SHA-256 防篡改，缺少任一阶段或 `expected != actual` 时只报告未完成。 |
 
 ---
 
@@ -220,6 +220,9 @@ mkdir -p ~/.claude/skills && cp -r awesome-mobile-re-mcp-skills/skills/* ~/.clau
 - **场景 0：把一个 APK 交给 AI，做可复核的真机自动逆向**
   > `请使用 mobile-auto-re-orchestrator。先创建 case 并记录 target.apk 的 SHA-256，再读取真机当前屏幕和进程基线；只在已授权测试范围内操作，登录/验证码/支付必须停下来等我确认。每次点击后用 correlation_id 关联截图、logcat 和 mitmproxy 流量，然后从精确接口字符串回溯 JADX，调用 Frida 抓明文/密钥/expected，最后把 Python 的 expected 与 actual 写入 evidence_bus 并运行 validate。validate 不返回 complete=true 就继续定位，不要猜测。`
 
+- **场景 0B：把一个 IPA 交给 AI，做完整 iOS 自动逆向**
+  > `请使用 mobile-auto-re-orchestrator，并严格按 references/ios-full-flow.md 执行。先创建 evidence case，记录 IPA SHA-256、bundle ID、版本和最低 iOS，运行 macho_ipa_triage.py 检查主可执行文件与需要分析的嵌入式 Framework 的 FairPlay cryptid；cryptid=1 时停止静态反编译。仅在已授权的 Darwin 环境读取 mobile-mcp 屏幕/无障碍树和结构化 Frida 设备基线，人工完成登录、2FA、Face ID、验证码、证书信任和不可逆操作。用 correlation_id 关联受控 UI 动作、有限时间窗 mitmproxy 流量、NSURLSession/证书校验静态定位、ObjC/Swift Frida 或 LLDB 动态真值，最后运行 evidence_bus validate；complete 不为 true 时只报告 INCOMPLETE。`
+
 - **场景 1：拿到陌生商业 APK 后的全自动首轮体检**
   > `请先调用 android-dex-unpacking 里的 apk_packer_detector.py --json 扫描 target.apk，若未加壳则对 lib/arm64-v8a/ 下的核心业务 SO 运行 elf_so_triage.py --json，汇总签名机制、跨端框架、.init_array 数量与加密常量后给出下一步最优逆向路线。`
 
@@ -315,7 +318,7 @@ mkdir -p ~/.claude/skills && cp -r awesome-mobile-re-mcp-skills/skills/* ~/.clau
 2. **iOS 逆向黄金 5 件套** 👉 [`configs/mcp_config.ios-re.json`](./configs/mcp_config.ios-re.json)（`ida-pro-mcp` + `GhidraMCP` + `frida-mobile-mcp` + `lldb-mcp-server` + `mitmproxy-mcp`）
 3. **重度 SO 混淆与密码学专攻 4 件套** 👉 [`configs/mcp_config.so-ollvm-crypto.json`](./configs/mcp_config.so-ollvm-crypto.json)（`ida-pro-mcp` + `r2mcp` + `frida-mobile-mcp` + `cyberchef-mcp@3.11.0`，建议按需再挂 `trace-ui`）
 4. **Android 真机自动逆向 5 件套** 👉 [`configs/mcp_config.android-auto-re.json`](./configs/mcp_config.android-auto-re.json)（另附 [VS Code 格式](./configs/vscode/mcp.android-auto-re.json) 与 [Codex TOML 格式](./configs/codex/config.android-auto-re.toml)）：`mobile-mcp` 读屏/操作 + `adb` + `frida` + `mitmproxy-mcp` + `jadx-mcp-server`
-5. **iOS 真机自动逆向 5 件套（Darwin）** 👉 [`configs/mcp_config.ios-auto-re.json`](./configs/mcp_config.ios-auto-re.json)：`mobile-mcp` + `frida` + `mitmproxy-mcp` + `ida-pro-mcp` + `lldb-mcp`
+5. **iOS 真机自动逆向 5 件套（Darwin）** 👉 [`configs/mcp_config.ios-auto-re.json`](./configs/mcp_config.ios-auto-re.json)（另附 [VS Code 格式](./configs/vscode/mcp.ios-auto-re.json) 与 [Codex TOML 格式](./configs/codex/config.ios-auto-re.toml)，完整流程见 [`ios-full-flow.md`](./skills/mobile-auto-re-orchestrator/references/ios-full-flow.md)）：`mobile-mcp` + `frida` + `mitmproxy-mcp` + `ida-pro-mcp` + `lldb-mcp`
 6. **全量锁版本参考字典（11 个服务器，仅供按需挑选）** 👉 [`configs/mcp_config.full.json`](./configs/mcp_config.full.json)
 
 ---

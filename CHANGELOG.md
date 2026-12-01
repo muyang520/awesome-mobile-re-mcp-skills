@@ -16,6 +16,7 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 - **Agent Surface and Docs**: The Skill catalog expands from 8 to 9, adds real-device screen/action orchestration, documents the human checkpoint for login/OTP/CAPTCHA/payment/destructive actions, and clarifies that only a validated evidence chain can end in a "reconstructed" claim.
+- **Complete iOS Auto-RE Flow**: The orchestrator now links a full iOS reference covering FairPlay checks for the main executable and embedded frameworks, structured device/process baseline, Certificate Trust Settings, NSURLSession/AFNetworking/Alamofire pinning triage, Objective-C/Swift and LLDB ground truth, exact verification, and the macOS-versus-static-only platform boundary. Claude, VS Code, and Codex iOS Auto-RE configs share the same five-server profile.
 - **Device Documentation**: README and README_EN now show realistic Android preflight output and the structured JSON shapes returned by ADB/Frida MCP tools.
 
 ---

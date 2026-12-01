@@ -83,7 +83,7 @@ Every bundled Python tool uses **100% Python 3 standard library** (runs on Windo
 | **06** | **[`anti-analysis-bypass`](./skills/anti-analysis-bypass/SKILL.md)** | [`frida17_anti_detect_probe.js`](./skills/anti-analysis-bypass/scripts/frida17_anti_detect_probe.js) | Non-destructive telemetry logging `pthread_create` (`mod!offset`), `/proc/self/*` `openat` callers, and inline `svc #0` / `svc #0x80` syscalls, plus honest TEE Key Attestation hardware boundaries. |
 | **07** | **[`il2cpp-hermes-miniapp`](./skills/il2cpp-hermes-miniapp/SKILL.md)** | Works with `apk_packer_detector.py` | Dedicated workflows for **Unity IL2CPP** (`global-metadata.dat` magic gate, `Il2CppDumper`, `frida-il2cpp-bridge`), **React Native Hermes** (`.hbc` bytecode `c6 1f bc 03` decompilation), and Hybrid/Mini-Program bundles. |
 | **08** | **[`protocol-sign-reconstruct`](./skills/protocol-sign-reconstruct/SKILL.md)** | [`http_packet_differ.py`](./skills/protocol-sign-reconstruct/scripts/http_packet_differ.py) | Diffs 2+ raw HTTP captures to classify timestamps, UUIDs, and 128/160/256-bit signatures, enforcing 1:1 Frida test-vector verification (`assert actual == expected`) in standalone Python. |
-| **09** | **[`mobile-auto-re-orchestrator`](./skills/mobile-auto-re-orchestrator/SKILL.md)** | [`evidence_bus.py`](./skills/mobile-auto-re-orchestrator/scripts/evidence_bus.py) | Links real-device screenshots/actions, bounded mitmproxy traffic, logcat/PID, JADX/IDA locations, and Frida vectors under one `correlation_id`; SHA-256 protects every file and `validate` refuses to mark a run complete without a passing `expected == actual` gate. |
+| **09** | **[`mobile-auto-re-orchestrator`](./skills/mobile-auto-re-orchestrator/SKILL.md)** | [`evidence_bus.py`](./skills/mobile-auto-re-orchestrator/scripts/evidence_bus.py)<br>[Full iOS flow](./skills/mobile-auto-re-orchestrator/references/ios-full-flow.md) | Links Android/iOS real-device screenshots/actions, bounded mitmproxy traffic, ADB/Frida or iOS device/process identity, JADX/IDA locations, and Frida vectors under one `correlation_id`; the iOS branch adds the FairPlay gate, embedded-framework rechecks, Certificate Trust Settings, NSURLSession pinning triage, Objective-C/Swift dispatch, and LLDB ASLR. SHA-256 protects every file and `validate` refuses to mark a run complete without a passing `expected == actual` gate. |
 
 ---
 
@@ -114,6 +114,10 @@ python install.py --render-mcp --profile android-re --client codex --output ~/.c
 ### Practical Auto-RE Prompt
 
 > `Use mobile-auto-re-orchestrator. Create an evidence case and record target.apk's SHA-256, then read the test device's current screen and process baseline. Operate only inside the authorized scope and stop for human confirmation before login, OTP, CAPTCHA, payment, or destructive actions. Link every tap to screenshots, logcat, and a bounded mitmproxy capture under one correlation_id. Pivot from exact wire strings into JADX, collect a Frida ground-truth vector, and record the standalone Python expected and actual values in evidence_bus. Continue until evidence_bus validate returns complete=true; do not fill missing evidence with guesses.`
+
+### Full iOS Auto-RE Prompt
+
+> `Use mobile-auto-re-orchestrator and follow references/ios-full-flow.md. Create an evidence case and record the IPA SHA-256, bundle ID, version, and minimum iOS. Run macho_ipa_triage.py against the main executable and every relevant embedded framework executable; stop static decompilation when cryptid=1. In an authorized Darwin environment, read the mobile-mcp accessibility tree and structured Frida device baseline. A human must handle login, 2FA, Face ID, CAPTCHA, trust-profile approval, and irreversible actions. Link controlled UI actions, a bounded mitmproxy window, NSURLSession certificate-validation locations, an Objective-C/Swift Frida or LLDB vector, and a standalone Python expected/actual verification under one correlation_id. Continue until evidence_bus validate returns complete=true; otherwise report INCOMPLETE.`
 
 ### What Does a Connected Android or iOS Target Look Like?
 
@@ -236,7 +240,7 @@ All profiles are rendered from [`configs/dependencies.lock.json`](./configs/depe
 - **iOS RE Stack (5 servers)** -> [`configs/mcp_config.ios-re.json`](./configs/mcp_config.ios-re.json)
 - **Native SO / OLLVM / Crypto Specialist Stack (4 servers)** -> [`configs/mcp_config.so-ollvm-crypto.json`](./configs/mcp_config.so-ollvm-crypto.json)
 - **Android Auto-RE Stack (5 servers)** -> [`configs/mcp_config.android-auto-re.json`](./configs/mcp_config.android-auto-re.json) · [VS Code](./configs/vscode/mcp.android-auto-re.json) · [Codex TOML](./configs/codex/config.android-auto-re.toml): `mobile-mcp` UI evidence + `adb` + `frida` + `mitmproxy-mcp` + `jadx-mcp-server`
-- **iOS Auto-RE Stack (5 servers, Darwin)** -> [`configs/mcp_config.ios-auto-re.json`](./configs/mcp_config.ios-auto-re.json): `mobile-mcp` + `frida` + `mitmproxy-mcp` + `ida-pro-mcp` + `lldb-mcp`
+- **iOS Auto-RE Stack (5 servers, Darwin)** -> [`configs/mcp_config.ios-auto-re.json`](./configs/mcp_config.ios-auto-re.json) · [VS Code](./configs/vscode/mcp.ios-auto-re.json) · [Codex TOML](./configs/codex/config.ios-auto-re.toml) · [Full iOS flow](./skills/mobile-auto-re-orchestrator/references/ios-full-flow.md): `mobile-mcp` + `frida` + `mitmproxy-mcp` + `ida-pro-mcp` + `lldb-mcp`
 - **Full Locked Reference Dictionary (11 servers; select only what you need)** -> [`configs/mcp_config.full.json`](./configs/mcp_config.full.json)
 
 ---
