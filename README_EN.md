@@ -1,13 +1,13 @@
 # Awesome Mobile Reverse Engineering MCP & Agent Skills
 
 <p align="center">
-  <strong>50+ Periodically HTTP-Audited MCP Repository Links, Field Pitfall Matrix, 8 Production-Grade Agent Skills & Zero-Dependency Triage CLIs for Commercial Android & iOS Reverse Engineering</strong>
+  <strong>50+ Periodically HTTP-Audited MCP Repository Links, Field Pitfall Matrix, 9 Production-Grade Agent Skills & Zero-Dependency Triage/Evidence CLIs for Commercial Android & iOS Reverse Engineering</strong>
 </p>
 
 <p align="center">
   <a href="./README_EN.md">English</a> ·
   <a href="./README.md">简体中文</a> ·
-  <a href="./skills/">8 Original RE Skills</a> ·
+  <a href="./skills/">9 Original RE Skills</a> ·
   <a href="./configs/">MCP Config Profiles</a> ·
   <a href="./install.py">One-Click Installer & Doctor</a> ·
   <a href="./CHANGELOG.md">Changelog</a> ·
@@ -16,16 +16,16 @@
 
 <p align="center">
   <a href="https://github.com/muyang520/awesome-mobile-re-mcp-skills/actions/workflows/validate.yml"><img src="https://github.com/muyang520/awesome-mobile-re-mcp-skills/actions/workflows/validate.yml/badge.svg" alt="Validate Skills & Configs" /></a>
-  <img src="https://img.shields.io/badge/Version-v2.1.0-2563EB?style=flat-square" alt="v2.1.0" />
+  <img src="https://img.shields.io/badge/Version-v2.2.0-2563EB?style=flat-square" alt="v2.2.0" />
   <img src="https://img.shields.io/badge/MCP%20Repos-50%2B%20HTTP%20Audited-0F172A?style=flat-square" alt="50+ MCP repos with periodic HTTP audits" />
-  <img src="https://img.shields.io/badge/Agent%20Skills-8%20Domain%20SOPs%20%2B%20CLIs-10B981?style=flat-square" alt="8 Skills + CLIs" />
+  <img src="https://img.shields.io/badge/Agent%20Skills-9%20Domain%20SOPs%20%2B%20CLIs-10B981?style=flat-square" alt="9 Skills + CLIs" />
   <a href="https://github.com/muyang520/awesome-mobile-re-mcp-skills/stargazers"><img src="https://img.shields.io/github/stars/muyang520/awesome-mobile-re-mcp-skills?style=flat-square&color=F59E0B" alt="GitHub Stars" /></a>
   <a href="./CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-Welcome-brightgreen?style=flat-square" alt="PRs Welcome" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" /></a>
 </p>
 
 <p align="center">
-  <img src="./assets/architecture.jpg" width="880" alt="Awesome Mobile RE & AI Skills v2.1 Architecture" />
+  <img src="./assets/architecture.jpg" width="880" alt="Awesome Mobile RE & AI Skills v2.2 Architecture" />
 </p>
 
 ---
@@ -39,7 +39,7 @@ Generic "Awesome Reverse Engineering MCP" lists focus on desktop ELF/PE crackmes
 3. **Skipping Binary Pre-Gates**: Decompiling iOS binaries with FairPlay `cryptid=1`, packed stub DEXes, encrypted Unity `global-metadata.dat`, or Android `.so` files prior to `.init_array` string decryption;
 4. **Unverified Crypto Guessing**: Delivering Python AES/HMAC scripts without checking `assert actual == expected` against a captured ground-truth packet vector.
 
-**v2.1** combines **8 domain-specific `SKILL.md` runbooks**, **8 zero-dependency Python 3 stdlib & Frida 17 scripts**, **`install.py --doctor` host diagnostics**, **`install.py --device-info` read-only target preflight**, and **50+ curated MCP repository links** with periodic HTTP link audits, graded by transport and token footprint.
+**v2.2** combines **9 domain-specific `SKILL.md` runbooks**, **5 zero-dependency Python 3 stdlib triage/evidence scripts**, **4 Frida 17 scripts**, **`install.py --doctor` host diagnostics**, **`install.py --device-info` read-only target preflight**, and **50+ curated MCP repository links** with periodic HTTP link audits, graded by transport and token footprint.
 
 ---
 
@@ -47,7 +47,8 @@ Generic "Awesome Reverse Engineering MCP" lists focus on desktop ELF/PE crackmes
 
 ```mermaid
 flowchart LR
-    A["Input APK / IPA / SO"] --> B["Step 0: Zero-Dep Triage CLI (0.2s)"]
+    A["Input APK / IPA / SO"] --> O["mobile-auto-re-orchestrator: evidence case"]
+    O --> B["Step 0: Zero-Dep Triage CLI (0.2s)"]
     B --> C{"Packer / cryptid / Engine Gate"}
     C -->|"Packed APK / cryptid=1"| D["android-dex-unpacking / ios-macho-re (Memory Dump First)"]
     C -->|"Flutter / IL2CPP / Hermes"| E["flutter-https-capture / il2cpp-hermes-miniapp"]
@@ -59,13 +60,16 @@ flowchart LR
     G -->|"Heavy OLLVM State Machine"| I["so-jni-triage (Unidbg + trace-ui Backward Taint)"]
     G -->|"Standard Obfuscation"| J["android-frida-hook (Capture Live Ground-Truth Vector)"]
     H --> J
-    I --> K["protocol-sign-reconstruct (1:1 Python assert Verification)"]
-    J --> K
+    I --> K
+    J --> K["protocol-sign-reconstruct (1:1 Python assert Verification)"]
+    K --> V{"evidence_bus validate: complete?"}
+    V -->|"Yes"| Z["Auditable result / explicit limits"]
+    V -->|"No"| D
 ```
 
 ---
 
-## 1. Included 8 Original Mobile RE Skills & Executable Helpers (`./skills/`)
+## 1. Included 9 Original Mobile RE Skills & Executable Helpers (`./skills/`)
 
 Every bundled Python tool uses **100% Python 3 standard library** (runs on Windows, Linux, and macOS with zero `pip` installs), and every Frida script is verified for **Frida 16 & 17 compatibility**. Progressive disclosure keeps only frontmatter and description potentially resident in context; skill bodies and scripts load on demand:
 
@@ -79,6 +83,7 @@ Every bundled Python tool uses **100% Python 3 standard library** (runs on Windo
 | **06** | **[`anti-analysis-bypass`](./skills/anti-analysis-bypass/SKILL.md)** | [`frida17_anti_detect_probe.js`](./skills/anti-analysis-bypass/scripts/frida17_anti_detect_probe.js) | Non-destructive telemetry logging `pthread_create` (`mod!offset`), `/proc/self/*` `openat` callers, and inline `svc #0` / `svc #0x80` syscalls, plus honest TEE Key Attestation hardware boundaries. |
 | **07** | **[`il2cpp-hermes-miniapp`](./skills/il2cpp-hermes-miniapp/SKILL.md)** | Works with `apk_packer_detector.py` | Dedicated workflows for **Unity IL2CPP** (`global-metadata.dat` magic gate, `Il2CppDumper`, `frida-il2cpp-bridge`), **React Native Hermes** (`.hbc` bytecode `c6 1f bc 03` decompilation), and Hybrid/Mini-Program bundles. |
 | **08** | **[`protocol-sign-reconstruct`](./skills/protocol-sign-reconstruct/SKILL.md)** | [`http_packet_differ.py`](./skills/protocol-sign-reconstruct/scripts/http_packet_differ.py) | Diffs 2+ raw HTTP captures to classify timestamps, UUIDs, and 128/160/256-bit signatures, enforcing 1:1 Frida test-vector verification (`assert actual == expected`) in standalone Python. |
+| **09** | **[`mobile-auto-re-orchestrator`](./skills/mobile-auto-re-orchestrator/SKILL.md)** | [`evidence_bus.py`](./skills/mobile-auto-re-orchestrator/scripts/evidence_bus.py) | Links real-device screenshots/actions, bounded mitmproxy traffic, logcat/PID, JADX/IDA locations, and Frida vectors under one `correlation_id`; SHA-256 protects every file and `validate` refuses to mark a run complete without a passing `expected == actual` gate. |
 
 ---
 
@@ -105,6 +110,10 @@ python install.py --render-mcp --profile android-re --client claude --auto-devic
 python install.py --render-mcp --profile android-re --client vscode --output .vscode/mcp.json
 python install.py --render-mcp --profile android-re --client codex --output ~/.codex/config.toml
 ```
+
+### Practical Auto-RE Prompt
+
+> `Use mobile-auto-re-orchestrator. Create an evidence case and record target.apk's SHA-256, then read the test device's current screen and process baseline. Operate only inside the authorized scope and stop for human confirmation before login, OTP, CAPTCHA, payment, or destructive actions. Link every tap to screenshots, logcat, and a bounded mitmproxy capture under one correlation_id. Pivot from exact wire strings into JADX, collect a Frida ground-truth vector, and record the standalone Python expected and actual values in evidence_bus. Continue until evidence_bus validate returns complete=true; do not fill missing evidence with guesses.`
 
 ### What Does a Connected Android or iOS Target Look Like?
 
@@ -200,6 +209,7 @@ Existing non-Codex MCP config files with different content are left unchanged un
 | **[FlashZ/adb-mcp](https://github.com/FlashZ/adb-mcp)** | Android ADB | `stdio` · Med | ~90 structured JSON ADB tools. Set `ADB_SERIAL` on multi-device hosts. Extended suite: **[fullread/DeepADB](https://github.com/fullread/DeepADB)**. | ⭐⭐⭐⭐⭐ |
 | **[stass/lldb-mcp](https://github.com/stass/lldb-mcp)** | LLDB | `stdio` · Low | Remote `debugserver` / `lldb-server` debugging; add ASLR slide (`image list -o -f`) before setting static breakpoints. Extended: **[FYTJ/lldb-mcp-server](https://github.com/FYTJ/lldb-mcp-server)**. | ⭐⭐⭐⭐ |
 | **[joshuayoes/ios-simulator-mcp](https://github.com/joshuayoes/ios-simulator-mcp)** | `xcrun simctl` / IDB | `stdio` · Low | iOS Simulator UI tree & interaction control; cross-platform Android+iOS bridge: **[mobile-next/mobile-mcp](https://github.com/mobile-next/mobile-mcp)**. | ⭐⭐⭐⭐ |
+| **[mobile-next/mobile-mcp](https://github.com/mobile-next/mobile-mcp)** | Android / iOS device | `stdio` · Med | **Real-device UI automation bridge**: accessibility tree, screenshots, taps, swipes, text input, app lifecycle, logs/crashes, and recording. Pair coordinate taps with screenshots; prefer stable selectors. | ⭐⭐⭐⭐⭐ |
 | **[duty1g/x64dbg-mcp-server](https://github.com/duty1g/x64dbg-mcp-server)** | x64dbg (Zig) | `HTTP/SSE` · Low | Zero-dependency Windows debugger plugin. Alternatives: **[bromoket/x64dbg_mcp](https://github.com/bromoket/x64dbg_mcp)**, **[bivex/x64dbgMCP-Reworked](https://github.com/bivex/x64dbgMCP-Reworked)**. | ⭐⭐⭐⭐ |
 
 ### 3.4 MITM Traffic, Raw PCAP & Deterministic Crypto Tools
@@ -219,13 +229,15 @@ Existing non-Codex MCP config files with different content are left unchanged un
 
 ---
 
-## 4. Three Scenario-Split MCP Profiles + Full Reference Dictionary (`./configs/`)
+## 4. Scenario-Split MCP Profiles + Full Reference Dictionary (`./configs/`)
 
-All profiles are rendered from [`configs/dependencies.lock.json`](./configs/dependencies.lock.json) (exact PyPI `==`, npm `@x.y.z`, and 40-char Git commit SHAs with zero `/PATH/TO` placeholders). The three scenario profiles strictly keep active MCP servers `<= 5`; `full` is a 10-server reference dictionary, not a profile intended to be mounted as a whole.
+All profiles are rendered from [`configs/dependencies.lock.json`](./configs/dependencies.lock.json) (exact PyPI `==`, npm `@x.y.z`, and 40-char Git commit SHAs with zero `/PATH/TO` placeholders). Every scenario profile keeps active MCP servers `<= 5`; `full` is an 11-server reference dictionary, not a profile intended to be mounted as a whole.
 - **Android RE Stack (5 servers)** -> [`configs/mcp_config.android-re.json`](./configs/mcp_config.android-re.json) · [VS Code](./configs/vscode/mcp.android-re.json) · [Codex TOML](./configs/codex/config.android-re.toml)
 - **iOS RE Stack (5 servers)** -> [`configs/mcp_config.ios-re.json`](./configs/mcp_config.ios-re.json)
 - **Native SO / OLLVM / Crypto Specialist Stack (4 servers)** -> [`configs/mcp_config.so-ollvm-crypto.json`](./configs/mcp_config.so-ollvm-crypto.json)
-- **Full Locked Reference Dictionary (10 servers; select only what you need)** -> [`configs/mcp_config.full.json`](./configs/mcp_config.full.json)
+- **Android Auto-RE Stack (5 servers)** -> [`configs/mcp_config.android-auto-re.json`](./configs/mcp_config.android-auto-re.json) · [VS Code](./configs/vscode/mcp.android-auto-re.json) · [Codex TOML](./configs/codex/config.android-auto-re.toml): `mobile-mcp` UI evidence + `adb` + `frida` + `mitmproxy-mcp` + `jadx-mcp-server`
+- **iOS Auto-RE Stack (5 servers, Darwin)** -> [`configs/mcp_config.ios-auto-re.json`](./configs/mcp_config.ios-auto-re.json): `mobile-mcp` + `frida` + `mitmproxy-mcp` + `ida-pro-mcp` + `lldb-mcp`
+- **Full Locked Reference Dictionary (11 servers; select only what you need)** -> [`configs/mcp_config.full.json`](./configs/mcp_config.full.json)
 
 ---
 

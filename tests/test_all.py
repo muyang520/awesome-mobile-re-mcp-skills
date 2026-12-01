@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Production-Grade Test & Regression Suite for Awesome Mobile RE MCP & Skills v2.1.0.
+"""Production-Grade Test & Regression Suite for Awesome Mobile RE MCP & Skills v2.2.0.
 
-Covers all 13 audit dimensions:
+Covers all 14 audit dimensions:
 1. Lockfile (`dependencies.lock.json`), placeholder-free configs (`<=5` per scenario), and multi-client (`claude`, `vscode`, `codex` TOML) parity
-2. All 8 `SKILL.md` frontmatters, relative links, and exact packer/framework signature counts (`18` + `6`)
+2. All 9 `SKILL.md` frontmatters, relative links, and exact packer/framework signature counts (`18` + `6`)
 3. Frida 17 JS syntax (`node --check`), zero deprecated `Memory.*` APIs, AND live V8 mock runtime execution of all 4 scripts
 4. Positive binary fixtures: APK V1/V2/V3 `APK Sig Block 42`, stripped-section ARM64 ELF64, 32-bit ARM32 ELF32, iOS `.ipa` (`cryptid=1`), and 2-slice Universal Fat Mach-O (`0xCAFEBABE`)
 5. Negative / corrupted binary fuzzing: non-ZIP APK, truncated ELF, invalid Mach-O magic, empty/missing HTTP packets -> zero tracebacks, stable exit codes (`2`/`3`), valid `--json` error objects
@@ -12,6 +12,7 @@ Covers all 13 audit dimensions:
 8. Strict Doctor (`--strict` non-zero exit when requirement missing) & JSON-RPC 2.0 MCP stdio handshake smoke test
 9. Markdown relative links, GFM TOC anchors, external link snapshot completeness, and zero commercial/promo strings
 10. Read-only Android/Frida target inventory parsing, mobile-platform contracts, and no-device honesty
+11. Auto-RE evidence bus closure, SHA-256 tamper detection, correlation linking, and structured JSON failures
 """
 import glob
 import importlib.util
@@ -71,7 +72,7 @@ class TestRepositoryV21(unittest.TestCase):
         self.assertEqual(lock["servers"]["cyberchef"]["requires"]["node"], ">=24.0.0,<27.0.0")
 
         # Enforce <= 5 servers on all scenario profiles (excluding 'full' reference dictionary)
-        for prof in ("android-re", "ios-re", "so-ollvm-crypto"):
+        for prof in ("android-re", "ios-re", "android-auto-re", "ios-auto-re", "so-ollvm-crypto"):
             self.assertLessEqual(len(lock["profiles"][prof]), 5, f"Profile {prof} exceeds 5-server budget")
 
         # Enforce pinned versions / commit SHAs & zero /PATH/TO or YOUR_* placeholders
@@ -83,7 +84,8 @@ class TestRepositoryV21(unittest.TestCase):
             if spec["source"] == "pypi":
                 self.assertTrue(any("==" in a for a in spec["args"]), f"Unpinned PyPI arg in {sname}")
             elif spec["source"] == "npm":
-                self.assertTrue(any("@" in a and not a.startswith("@") for a in spec["args"]), f"Unpinned npm arg in {sname}")
+                pinned_package = "{}@{}".format(spec["package"], spec["version"])
+                self.assertIn(pinned_package, spec["args"], f"Unpinned npm arg in {sname}")
             elif spec["source"] == "git":
                 self.assertRegex(spec["commit"], r"^[0-9a-f]{40}$", f"Unpinned git SHA in {sname}")
                 self.assertTrue(any(spec["commit"] in a for a in spec["args"]), f"Git SHA missing in args for {sname}")
@@ -93,10 +95,14 @@ class TestRepositoryV21(unittest.TestCase):
         checks = [
             ("android-re", "claude", os.path.join(REPO_ROOT, "configs", "mcp_config.android-re.json")),
             ("ios-re", "claude", os.path.join(REPO_ROOT, "configs", "mcp_config.ios-re.json")),
+            ("android-auto-re", "claude", os.path.join(REPO_ROOT, "configs", "mcp_config.android-auto-re.json")),
+            ("ios-auto-re", "claude", os.path.join(REPO_ROOT, "configs", "mcp_config.ios-auto-re.json")),
             ("so-ollvm-crypto", "claude", os.path.join(REPO_ROOT, "configs", "mcp_config.so-ollvm-crypto.json")),
             ("full", "claude", os.path.join(REPO_ROOT, "configs", "mcp_config.full.json")),
             ("android-re", "vscode", os.path.join(REPO_ROOT, "configs", "vscode", "mcp.android-re.json")),
+            ("android-auto-re", "vscode", os.path.join(REPO_ROOT, "configs", "vscode", "mcp.android-auto-re.json")),
             ("android-re", "codex", os.path.join(REPO_ROOT, "configs", "codex", "config.android-re.toml")),
+            ("android-auto-re", "codex", os.path.join(REPO_ROOT, "configs", "codex", "config.android-auto-re.toml")),
         ]
         for prof, client, committed_path in checks:
             rendered = subprocess.check_output(
@@ -110,7 +116,7 @@ class TestRepositoryV21(unittest.TestCase):
 
     def test_02_skills_frontmatter_and_signature_counts_match_docs(self):
         skill_mds = sorted(glob.glob(os.path.join(REPO_ROOT, "skills", "*", "SKILL.md")))
-        self.assertEqual(len(skill_mds), 8)
+        self.assertEqual(len(skill_mds), 9)
         for smd in skill_mds:
             folder = os.path.basename(os.path.dirname(smd))
             txt = read_text(smd)
@@ -799,6 +805,168 @@ class TestRepositoryV21(unittest.TestCase):
         self.assertEqual(unauthorized_report["android_adb_entries"][0]["state"], "unauthorized")
         self.assertEqual(unauthorized_report["targets_detected"], 0)
         self.assertIn("unauthorized", unauthorized_report["hint"].lower())
+
+    def test_14_auto_re_evidence_bus_closure_and_integrity(self):
+        bus = os.path.join(
+            REPO_ROOT,
+            "skills",
+            "mobile-auto-re-orchestrator",
+            "scripts",
+            "evidence_bus.py",
+        )
+
+        def run_bus(*args, expected_code=0):
+            proc = subprocess.run(
+                [sys.executable, bus] + list(args),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            )
+            self.assertEqual(proc.returncode, expected_code, proc.stdout + proc.stderr)
+            try:
+                return json.loads(proc.stdout)
+            except json.JSONDecodeError:
+                self.fail("evidence_bus emitted non-JSON output:\n{}".format(proc.stdout))
+
+        def append(root, stage, kind, correlation_id, file_path=None, ingest=False, data=None):
+            args = [
+                "append",
+                "--root",
+                root,
+                "--stage",
+                stage,
+                "--kind",
+                kind,
+                "--correlation-id",
+                correlation_id,
+            ]
+            if file_path:
+                args.extend(["--file", file_path])
+            if ingest:
+                args.append("--ingest")
+            for key, value in (data or {}).items():
+                args.extend(["--data", "{}={}".format(key, value)])
+            return run_bus(*args)
+
+        with tempfile.TemporaryDirectory() as td:
+            target = os.path.join(td, "target.apk")
+            screen = os.path.join(td, "screen.png")
+            traffic = os.path.join(td, "traffic.http")
+            dynamic = os.path.join(td, "hook.json")
+            for path, payload in (
+                (target, b"PK\x03\x04demo-apk"),
+                (screen, b"\x89PNG\r\n\x1a\nscreen"),
+                (traffic, b"POST /api/login HTTP/1.1\r\nHost: test.local\r\n\r\n"),
+                (dynamic, b'{"plaintext":"demo","signature":"abc123"}'),
+            ):
+                with open(path, "wb") as handle:
+                    handle.write(payload)
+
+            root = os.path.join(td, "evidence-complete")
+            init = run_bus(
+                "init",
+                "--root",
+                root,
+                "--case-id",
+                "case-complete",
+                "--target",
+                target,
+                "--scope",
+                "authorized local fixture",
+            )
+            self.assertTrue(init["ok"])
+            self.assertEqual(init["target"]["size"], os.path.getsize(target))
+
+            correlation = "journey-login-01"
+            append(root, "artifact", "apk-baseline", correlation, target)
+            append(root, "screen", "screenshot-before", correlation, screen, ingest=True)
+            append(root, "screen", "screenshot-after", correlation, screen, ingest=True)
+            append(root, "traffic", "http-window", correlation, traffic, ingest=True)
+            append(
+                root,
+                "static",
+                "jadx-call-site",
+                correlation,
+                data={"class": "com.example.SignUtil", "method": "sign"},
+            )
+            append(root, "dynamic", "frida-vector", correlation, dynamic, ingest=True)
+            append(
+                root,
+                "verification",
+                "exact-match",
+                correlation,
+                data={"expected": "abc123", "actual": "abc123"},
+            )
+
+            complete = run_bus("validate", "--root", root)
+            self.assertTrue(complete["ok"])
+            self.assertTrue(complete["complete"])
+            self.assertEqual(complete["missing_stages"], [])
+            self.assertEqual(complete["verified_correlation_ids"], [correlation])
+            self.assertEqual(complete["event_count"], 7)
+
+            listed = run_bus("list", "--root", root, "--correlation-id", correlation)
+            self.assertEqual(listed["event_count"], 7)
+            screen_events = [event for event in listed["events"] if event["kind"] == "screenshot-after"]
+            self.assertEqual(len(screen_events), 1)
+            screen_path = os.path.join(root, screen_events[0]["file"]["path"])
+            with open(screen_path, "wb") as handle:
+                handle.write(b"tampered")
+            tampered = run_bus("validate", "--root", root, expected_code=1)
+            self.assertFalse(tampered["complete"])
+            self.assertIn("sha256_mismatch", [error["code"] for error in tampered["errors"]])
+
+        with tempfile.TemporaryDirectory() as td:
+            root = os.path.join(td, "evidence-incomplete")
+            run_bus("init", "--root", root, "--case-id", "case-incomplete")
+            append(root, "screen", "screenshot", "journey-missing", data={"note": "only screen"})
+            incomplete = run_bus("validate", "--root", root, expected_code=1)
+            self.assertFalse(incomplete["complete"])
+            self.assertIn("traffic", incomplete["missing_stages"])
+            self.assertIn("static", incomplete["missing_stages"])
+            self.assertIn("dynamic", incomplete["missing_stages"])
+            self.assertIn("verification", incomplete["missing_stages"])
+
+        with tempfile.TemporaryDirectory() as td:
+            root = os.path.join(td, "evidence-mismatch")
+            run_bus("init", "--root", root, "--case-id", "case-mismatch")
+            correlation = "journey-mismatch"
+            append(root, "artifact", "apk-baseline", correlation, data={"package": "com.example.app"})
+            append(root, "screen", "screenshot", correlation, data={"screen": "account-page"})
+            append(root, "traffic", "http-window", correlation, data={"path": "/api/account"})
+            append(root, "static", "jadx-call-site", correlation, data={"method": "sign"})
+            append(root, "dynamic", "frida-vector", correlation, data={"plaintext": "demo"})
+            append(
+                root,
+                "verification",
+                "exact-match",
+                correlation,
+                data={"expected": "abc123", "actual": "def456"},
+            )
+            mismatch = run_bus("validate", "--root", root, expected_code=1)
+            self.assertFalse(mismatch["complete"])
+            self.assertEqual(
+                mismatch["incomplete_correlations"][correlation],
+                ["passing-verification"],
+            )
+            append(
+                root,
+                "verification",
+                "empty-match",
+                correlation,
+                data={"expected": "", "actual": ""},
+            )
+            empty_match = run_bus("validate", "--root", root, expected_code=1)
+            self.assertFalse(empty_match["complete"])
+            self.assertEqual(empty_match["verified_correlation_ids"], [])
+
+        with tempfile.TemporaryDirectory() as td:
+            root = os.path.join(td, "evidence-bad-json")
+            run_bus("init", "--root", root, "--case-id", "case-bad-json")
+            with open(os.path.join(root, "events.jsonl"), "w", encoding="utf-8") as handle:
+                handle.write("{not-valid-json\n")
+            bad_json = run_bus("validate", "--root", root, expected_code=2)
+            self.assertEqual(bad_json["error_code"], "bad_event_json")
 
     def test_09_docs_links_anchors_snapshot_and_zero_promo(self):
         forbidden = [

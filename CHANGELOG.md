@@ -8,10 +8,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Evidence-Driven Auto-RE Orchestrator (`mobile-auto-re-orchestrator`)**: Adds one `correlation_id` timeline across APK/IPA intake, real-device UI actions and screenshots, bounded mitmproxy traffic, PID/logcat context, JADX/IDA static locations, Frida ground-truth vectors, and exact Python verification.
+- **Tamper-Evident Evidence Bus (`evidence_bus.py`)**: Standard-library `init`, `append`, `list`, and `validate` commands record event IDs, UTC timestamps, relative/ingested files, SHA-256 hashes, and stage coverage. Validation exits non-zero unless one correlation contains screen, traffic, static, dynamic, and a passing `expected == actual` verification.
+- **Auto-RE MCP Profiles**: Adds `android-auto-re` (`mobile-mcp` + ADB + Frida + mitmproxy + JADX) and Darwin-only `ios-auto-re` (`mobile-mcp` + Frida + mitmproxy + IDA + LLDB), each limited to five active servers.
 - **Read-Only Target Preflight (`install.py --device-info`)**: Reports connected/authorized Android devices, manufacturer/model, Android release/SDK, CPU ABI, debuggability, read-only `su` presence, `/data/local/tmp/frida-server` presence/version, Frida host/device visibility, and host support for static versus dynamic iOS workflows. Supports `--json` and leaves the device and host configuration unchanged.
 - **Honest No-Device and iOS Contracts**: Empty inventories return explicit hints instead of fabricated device data; iOS dynamic analysis is marked unsupported outside Darwin, while cross-platform IPA/Mach-O static triage remains available.
 
 ### Changed
+- **Agent Surface and Docs**: The Skill catalog expands from 8 to 9, adds real-device screen/action orchestration, documents the human checkpoint for login/OTP/CAPTCHA/payment/destructive actions, and clarifies that only a validated evidence chain can end in a "reconstructed" claim.
 - **Device Documentation**: README and README_EN now show realistic Android preflight output and the structured JSON shapes returned by ADB/Frida MCP tools.
 
 ---

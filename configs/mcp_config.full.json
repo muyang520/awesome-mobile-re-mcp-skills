@@ -54,6 +54,13 @@
         "adbmcp"
       ]
     },
+    "mobile-mcp": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@mobilenext/mobile-mcp@1.0.21"
+      ]
+    },
     "ios-simulator": {
       "command": "npx",
       "args": [

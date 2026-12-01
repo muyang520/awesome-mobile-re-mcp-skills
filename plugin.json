@@ -1,8 +1,8 @@
 {
   "name": "muyang-re-skills",
   "displayName": "Awesome Mobile RE & AI Skills",
-  "version": "2.1.0",
-  "description": "8 production-grade Android & iOS Reverse Engineering Agent Skills (APK unpacking, Flutter capture, Frida 17 hooking, Native SO/JNI & OLLVM triage, iOS Mach-O analysis, anti-analysis bypass, IL2CPP/Hermes engines, and 1:1 protocol signature reconstruction), zero-dependency CLI analyzers, and 50+ curated MCP repository links with periodic HTTP audits.",
+  "version": "2.2.0",
+  "description": "9 production-grade Android & iOS Reverse Engineering Agent Skills (APK unpacking, Flutter capture, Frida 17 hooking, Native SO/JNI & OLLVM triage, iOS Mach-O analysis, anti-analysis bypass, IL2CPP/Hermes engines, 1:1 protocol signature reconstruction, and an evidence-driven device UI/traffic/static/dynamic orchestrator), zero-dependency CLI analyzers, and 50+ curated MCP repository links with periodic HTTP audits.",
   "logo": "assets/logo.svg",
   "author": {
     "name": "Muyang (@muyang520)",
@@ -13,6 +13,7 @@
   "suggestedPrompts": [
     "先运行 apk_packer_detector.py 识别目标 APK 的加固壳、V2/V3 签名与跨端框架，再给出脱壳与分析方案",
     "使用 so-jni-triage 与 elf_so_triage.py 分析目标 SO 的 .init_array、RegisterNatives 偏移及加密常量",
-    "使用 protocol-sign-reconstruct 对比多组抓包请求并基于 Frida 17 实测向量 1:1 复现签名算法"
+    "使用 protocol-sign-reconstruct 对比多组抓包请求并基于 Frida 17 实测向量 1:1 复现签名算法",
+    "使用 mobile-auto-re-orchestrator 把手机屏幕动作、mitmproxy 抓包、JADX 静态定位与 Frida 真值串成可校验证据链"
   ]
 }

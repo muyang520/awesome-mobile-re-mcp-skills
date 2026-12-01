@@ -77,6 +77,10 @@
     "ios-re": {
       "platforms": ["Darwin"],
       "tools": ["xcrun"]
+    },
+    "ios-auto-re": {
+      "platforms": ["Darwin"],
+      "tools": ["xcrun"]
     }
   },
   "profiles": {
@@ -94,6 +98,20 @@
       "lldb-mcp",
       "mitmproxy-mcp"
     ],
+    "android-auto-re": [
+      "mobile-mcp",
+      "adb",
+      "frida",
+      "mitmproxy-mcp",
+      "jadx-mcp-server"
+    ],
+    "ios-auto-re": [
+      "mobile-mcp",
+      "frida",
+      "mitmproxy-mcp",
+      "ida-pro-mcp",
+      "lldb-mcp"
+    ],
     "so-ollvm-crypto": [
       "ida-pro-mcp",
       "radare2",
@@ -107,6 +125,7 @@
       "radare2",
       "frida",
       "adb",
+      "mobile-mcp",
       "ios-simulator",
       "lldb-mcp",
       "mitmproxy-mcp",
@@ -237,6 +256,21 @@
         "uv": ">=0.4.0",
         "adb": ">=1.0.40",
         "python_managed": ">=3.10"
+      }
+    },
+    "mobile-mcp": {
+      "source": "npm",
+      "package": "@mobilenext/mobile-mcp",
+      "version": "1.0.21",
+      "repository": "https://github.com/mobile-next/mobile-mcp",
+      "transport": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@mobilenext/mobile-mcp@1.0.21"
+      ],
+      "requires": {
+        "node": ">=20.0.0"
       }
     },
     "ios-simulator": {

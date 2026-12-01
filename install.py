@@ -627,7 +627,7 @@ def run_mcp_stdio_smoke_test(command, args, env=None, timeout=12):
         "params": {
             "protocolVersion": "2024-11-05",
             "capabilities": {},
-            "clientInfo": {"name": "mobile-re-doctor", "version": "2.1.0"},
+            "clientInfo": {"name": "mobile-re-doctor", "version": "2.2.0"},
         },
     }
     try:
@@ -678,7 +678,7 @@ def internal_mcp_echo_server():
                 "result": {
                     "protocolVersion": "2024-11-05",
                     "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "muyang-re-selfcheck-mcp", "version": "2.1.0"},
+                    "serverInfo": {"name": "muyang-re-selfcheck-mcp", "version": "2.2.0"},
                 },
             }
             sys.stdout.write(json.dumps(resp) + "\n")
@@ -1172,6 +1172,7 @@ def main():
     _configure_utf8_stdio()
     parser = argparse.ArgumentParser(description="Safe installer, multi-client MCP renderer, and toolchain doctor.")
     parser.add_argument("--_internal-mcp-echo", action="store_true", help=argparse.SUPPRESS)
+    profile_choices = list(load_lockfile()["profiles"].keys())
     parser.add_argument(
         "--device-info",
         action="store_true",
@@ -1188,7 +1189,7 @@ def main():
     parser.add_argument(
         "--profile",
         default="android-re",
-        choices=["android-re", "ios-re", "so-ollvm-crypto", "full"],
+        choices=profile_choices,
         help="MCP profile name (default: android-re)",
     )
     parser.add_argument(

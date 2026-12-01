@@ -4,7 +4,8 @@
 
 | Version | Supported | Python Compatibility | Frida Compatibility |
 | :--- | :---: | :--- | :--- |
-| **2.1.x** | Yes | Python `3.8` – `3.13` (Windows / macOS / Linux) | Frida `16.x` & `17.x` |
+| **2.2.x** | Yes | Python `3.8` – `3.13` (Windows / macOS / Linux) | Frida `16.x` & `17.x` |
+| **2.1.x** | Superseded by `2.2.0` | Python `3.8` – `3.13` (Windows / macOS / Linux) | Frida `16.x` & `17.x` |
 | **2.0.x** | Superseded by `2.1.0` | Python `3.8+` | Frida `16.x` & `17.x` |
 | **< 2.0** | No | — | — |
 

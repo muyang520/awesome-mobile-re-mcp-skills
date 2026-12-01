@@ -1,0 +1,44 @@
+{
+  "mcpServers": {
+    "mobile-mcp": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@mobilenext/mobile-mcp@1.0.21"
+      ]
+    },
+    "frida": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "frida-mobile-mcp@0.7.3"
+      ]
+    },
+    "mitmproxy-mcp": {
+      "command": "uvx",
+      "args": [
+        "--python",
+        "3.12",
+        "mitmproxy-mcp==0.6.1"
+      ]
+    },
+    "ida-pro-mcp": {
+      "command": "uvx",
+      "args": [
+        "--python",
+        "3.12",
+        "ida-pro-mcp==1.4.0"
+      ]
+    },
+    "lldb-mcp": {
+      "command": "uvx",
+      "args": [
+        "--python",
+        "3.12",
+        "--from",
+        "git+https://github.com/FYTJ/lldb-mcp-server@c9757dea2537c4a71af62c5c0485f65547d7c6c8",
+        "lldb-mcp-server"
+      ]
+    }
+  }
+}

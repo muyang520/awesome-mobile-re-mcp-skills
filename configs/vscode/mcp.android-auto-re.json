@@ -1,0 +1,51 @@
+{
+  "servers": {
+    "mobile-mcp": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@mobilenext/mobile-mcp@1.0.21"
+      ]
+    },
+    "adb": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": [
+        "--python",
+        "3.12",
+        "--from",
+        "git+https://github.com/FlashZ/adb-mcp@84533098932fb0a7c866e3f3b30a6da8d9311f90",
+        "adbmcp"
+      ]
+    },
+    "frida": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "frida-mobile-mcp@0.7.3"
+      ]
+    },
+    "mitmproxy-mcp": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": [
+        "--python",
+        "3.12",
+        "mitmproxy-mcp==0.6.1"
+      ]
+    },
+    "jadx-mcp-server": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": [
+        "--python",
+        "3.12",
+        "--from",
+        "git+https://github.com/zinja-coder/jadx-mcp-server@a8e5b7de4f7d7f9ef0ccea9d063631133105bd34",
+        "jadx_mcp_server"
+      ]
+    }
+  }
+}
