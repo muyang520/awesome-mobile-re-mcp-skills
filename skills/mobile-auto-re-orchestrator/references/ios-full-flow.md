@@ -42,16 +42,11 @@ Run the cross-platform helper first:
 python skills/ios-macho-re/scripts/macho_ipa_triage.py Target.ipa --json
 ```
 
-The helper scans the main executable and lists embedded framework names. It does not scan every embedded framework
-executable. Open the IPA as an archive, identify:
-
-```text
-Payload/<Target>.app/<CFBundleExecutable>
-Payload/<Target>.app/Frameworks/<Name>.framework/<Name>
-```
-
-Run `macho_ipa_triage.py --json` against every framework executable that could own the target network, crypto,
-WebView or anti-tamper logic. Re-check the main executable and every relevant framework after decryption.
+The helper scans the main executable **and every embedded `Frameworks/<Name>.framework/<Name>` Mach-O binary**,
+automatically classifies the app tech stack (`primary_stack`: Objective-C, Swift, Flutter, UniApp/DCloud, React Native
+Hermes/Metro, Unity IL2CPP, Hybrid WebView), and returns `recommended_skills`, `any_fairplay_encrypted`, and
+`encrypted_frameworks`. Verify both `executable.fairplay_cryptid` and `framework_reports[*].fairplay_cryptid`, and
+re-run `macho_ipa_triage.py --json` after obtaining an authorized unencrypted build or completing authorized decryption.
 
 FairPlay gate:
 
@@ -178,8 +173,10 @@ If traffic fails after the CA is trusted, inspect the app and relevant framework
 - embedded Flutter/BoringSSL, Cronet, TTNet, Unity or other engine-owned trust stacks.
 
 Search the main executable and each embedded framework separately. If the transport is Flutter/BoringSSL, use the
-`flutter-https-capture` workflow. For native pinning, locate the exact callback and record the image, selector or
-symbol, and caller before attempting a bounded hook.
+`flutter-https-capture` workflow (`skills/flutter-https-capture/scripts/frida17_flutter_boringssl_bypass.js`). For
+native `NSURLSession` / `Security.framework` / `AFSecurityPolicy` pinning and plaintext request tracing, use
+`skills/ios-macho-re/scripts/frida17_ios_network_and_pinning.js`, and record the exact image, selector or symbol, and
+caller offset before claiming capture completion.
 
 A failed pinning attempt is evidence. Record the error, timestamp, target process, and attempted hook location. Do not
 claim a successful capture merely because the connection was attempted.
@@ -220,7 +217,15 @@ code_slice_sha256=<hash>
 
 ## Step 7: Dynamic Ground Truth
 
-Attach only after the static boundary is identified and only inside the authorized test conditions.
+Attach only after the static boundary is identified and only inside the authorized test conditions. Use the bundled
+Frida 17 iOS helpers instead of rewriting boilerplate from scratch:
+
+- `skills/ios-macho-re/scripts/frida17_ios_runtime_inspector.js`: read-only runtime module bases, ASLR slides, live
+  `cryptid` verification, and `idaToRuntime` / `runtimeToIda` address conversion;
+- `skills/ios-macho-re/scripts/frida17_ios_crypto_tracer.js`: CommonCrypto (`CCCrypt`, streaming `CCCryptor*`,
+  `CC_MD5`/`CC_SHA*`, `CCHmac`, `CCKeyDerivationPBKDF`) and `SecKey*` ground-truth vector capture;
+- `skills/ios-macho-re/scripts/frida17_ios_anti_detect.js`: non-destructive `probe` (or authorized-device `bypass`) for
+  `ptrace`, `sysctl`, jailbreak path/URL probes, DYLD checks, and ARM64 inline `svc #0x80` sites.
 
 For Objective-C on ARM64:
 

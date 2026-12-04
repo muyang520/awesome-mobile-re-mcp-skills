@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
-"""Cross-platform iOS IPA & Mach-O Triage Tool (FairPlay `cryptid`, Fat Universal, ObjC/Swift).
+"""Cross-platform iOS IPA & Mach-O Triage Tool (FairPlay `cryptid`, Embedded Frameworks, Tech-Stack Router).
 
-Runs on Windows, Linux, and macOS using 100% Python stdlib (no `otool` required!).
+Runs on Windows, Linux, and macOS using 100% Python stdlib (no Xcode `otool` required!).
+Automatically inspects:
+  1. Main Mach-O + every embedded `Frameworks/*.framework` binary for FairPlay `cryptid` (0 vs 1) & Fat Universal slices
+  2. App development tech stack: Native ObjC, Native Swift, Flutter, UniApp (DCloud), React Native (Hermes/Metro),
+     Unity IL2CPP (`global-metadata.dat` magic check), and Hybrid WebView (Capacitor/Cordova/Weex)
+  3. Recommended Skill & Frida 17 script routing based on detected stack & encryption gate
+
 Usage:
     python macho_ipa_triage.py Target.ipa [--json]
     python macho_ipa_triage.py TargetMachO [--json]
@@ -36,6 +42,9 @@ MH_CIGAM_64 = 0xCFFAEDFE
 FAT_MAGIC = 0xCAFEBABE
 FAT_CIGAM = 0xBEBAFECA
 
+HERMES_HBC_MAGIC = b"\xc6\x1f\xbc\x03\xc1\x03\x19\x1f"
+UNITY_METADATA_MAGIC = b"\xaf\x1b\xb1\xfa"
+
 CPU_TYPES = {
     7: "x86",
     0x01000007: "x86_64",
@@ -57,6 +66,16 @@ class TriageError(Exception):
         self.code = code
         self.message = message
         self.exit_code = exit_code
+
+
+def _is_macho_header(buf):
+    if len(buf) < 28:
+        return False
+    magic_be = struct.unpack_from(">I", buf, 0)[0]
+    if magic_be in (FAT_MAGIC, FAT_CIGAM):
+        return True
+    magic_le = struct.unpack_from("<I", buf, 0)[0]
+    return magic_le in (MH_MAGIC_32, MH_CIGAM_32, MH_MAGIC_64, MH_CIGAM_64)
 
 
 def parse_macho_bytes(buf, label="binary"):
@@ -101,6 +120,7 @@ def parse_macho_bytes(buf, label="binary"):
         raise TriageError("INVALID_MACHO_MAGIC", f"Unsupported Mach-O magic {hex(magic_le)} in {label}", exit_code=3)
 
     cryptid = None
+    cryptoff = 0
     cryptsize = 0
     dylibs = []
     sections = []
@@ -159,12 +179,308 @@ def parse_macho_bytes(buf, label="binary"):
         "pie_enabled": bool(flags & 0x200000),
         "fairplay_cryptid": cryptid,
         "fairplay_encrypted": cryptid == 1,
+        "cryptoff_bytes": cryptoff,
         "cryptsize_bytes": cryptsize,
         "has_objc_metadata": has_objc,
         "has_swift_metadata": has_swift,
         "has_restrict_segment": has_restrict,
         "linked_dylibs": dylibs,
     }
+
+
+def _scan_embedded_frameworks(zf, names, app_dir):
+    prefix = f"{app_dir}/Frameworks/"
+    framework_dirs = sorted(
+        {
+            n[len(prefix) :].split("/", 1)[0]
+            for n in names
+            if n.startswith(prefix) and ".framework/" in n[len(prefix) :]
+        }
+    )
+    name_set = set(names)
+    framework_reports = []
+    encrypted_frameworks = []
+
+    for fw_dir in framework_dirs:
+        fw_name = fw_dir[:-len(".framework")] if fw_dir.endswith(".framework") else fw_dir
+        exec_entry = f"{prefix}{fw_dir}/{fw_name}"
+        plist_entry = f"{prefix}{fw_dir}/Info.plist"
+        if exec_entry not in name_set and plist_entry in name_set:
+            try:
+                fw_info = plistlib.loads(zf.read(plist_entry))
+                alt_exec = fw_info.get("CFBundleExecutable", "")
+                if alt_exec and f"{prefix}{fw_dir}/{alt_exec}" in name_set:
+                    exec_entry = f"{prefix}{fw_dir}/{alt_exec}"
+            except Exception:
+                pass
+
+        if exec_entry not in name_set:
+            framework_reports.append(
+                {
+                    "framework": fw_dir,
+                    "binary": None,
+                    "scanned": False,
+                    "fairplay_cryptid": None,
+                    "fairplay_encrypted": False,
+                }
+            )
+            continue
+
+        raw = zf.read(exec_entry)
+        if not _is_macho_header(raw):
+            framework_reports.append(
+                {
+                    "framework": fw_dir,
+                    "binary": exec_entry,
+                    "scanned": False,
+                    "fairplay_cryptid": None,
+                    "fairplay_encrypted": False,
+                }
+            )
+            continue
+
+        try:
+            parsed = parse_macho_bytes(raw, exec_entry)
+            is_enc = bool(parsed.get("fairplay_encrypted"))
+            if is_enc:
+                encrypted_frameworks.append(fw_dir)
+            framework_reports.append(
+                {
+                    "framework": fw_dir,
+                    "binary": exec_entry,
+                    "scanned": True,
+                    "arch": parsed.get("arch"),
+                    "bits": parsed.get("bits"),
+                    "fat_universal": bool(parsed.get("fat_universal")),
+                    "fairplay_cryptid": parsed.get("fairplay_cryptid"),
+                    "fairplay_encrypted": is_enc,
+                    "cryptsize_bytes": parsed.get("cryptsize_bytes", 0),
+                    "has_objc_metadata": parsed.get("has_objc_metadata", False),
+                    "has_swift_metadata": parsed.get("has_swift_metadata", False),
+                }
+            )
+        except TriageError as exc:
+            framework_reports.append(
+                {
+                    "framework": fw_dir,
+                    "binary": exec_entry,
+                    "scanned": False,
+                    "error": exc.code,
+                    "fairplay_cryptid": None,
+                    "fairplay_encrypted": False,
+                }
+            )
+
+    return framework_dirs, framework_reports, encrypted_frameworks
+
+
+def _classify_tech_stack(main_macho, names=None, zf=None, app_dir=None, embedded_frameworks=None):
+    names = names or []
+    embedded_frameworks = embedded_frameworks or []
+    fw_lower = {f.lower(): f for f in embedded_frameworks}
+    dylibs = main_macho.get("linked_dylibs", [])
+    dylibs_lower = " ".join(dylibs).lower()
+    app_prefix = f"{app_dir}/" if app_dir else ""
+    rel_names = [n[len(app_prefix) :] for n in names if not app_prefix or n.startswith(app_prefix)]
+    rel_lower = [n.lower() for n in rel_names]
+
+    detected = []
+    engine_artifacts = {}
+
+    def add_stack(stack_id, label, category, evidence):
+        detected.append(
+            {
+                "id": stack_id,
+                "name": label,
+                "category": category,
+                "evidence": sorted(set(evidence)),
+            }
+        )
+
+    # 1. Flutter (Dart AOT / BoringSSL)
+    flutter_ev = []
+    for key in ("flutter.framework", "app.framework"):
+        if key in fw_lower:
+            flutter_ev.append(f"Frameworks/{fw_lower[key]}")
+    if any("flutter_assets/" in r for r in rel_lower):
+        flutter_ev.append("flutter_assets/")
+    if "flutter.framework" in dylibs_lower:
+        flutter_ev.append("LC_LOAD_DYLIB:Flutter.framework")
+    if flutter_ev:
+        add_stack("flutter", "Flutter (Dart AOT / BoringSSL)", "cross-platform", flutter_ev)
+
+    # 2. UniApp / DCloud (Pandora / DCUni)
+    uniapp_ev = []
+    for fw_l, fw_orig in fw_lower.items():
+        if any(tok in fw_l for tok in ("dcuni", "pandora", "dcloud", "weex")):
+            if "weex" not in fw_l or any("dcuni" in k or "pandora" in k for k in fw_lower):
+                uniapp_ev.append(f"Frameworks/{fw_orig}")
+    for rel in rel_names:
+        rl = rel.lower()
+        if "pandora/apps/__uni__" in rl or "/apps/__uni__" in rl or rl.startswith("apps/__uni__"):
+            uniapp_ev.append(rel.split("/www/")[0] if "/www/" in rl else rel)
+            break
+    if any(tok in dylibs_lower for tok in ("dcunibase", "pandoraapi", "libpdrcore")):
+        uniapp_ev.append("LC_LOAD_DYLIB:DCloud/UniApp")
+    if uniapp_ev:
+        add_stack("uniapp", "UniApp / DCloud", "cross-platform", uniapp_ev)
+
+    # 3. Unity IL2CPP (`UnityFramework.framework` + `global-metadata.dat`)
+    unity_ev = []
+    if "unityframework.framework" in fw_lower:
+        unity_ev.append(f"Frameworks/{fw_lower['unityframework.framework']}")
+    meta_entries = [n for n in names if n.lower().endswith("global-metadata.dat")]
+    if meta_entries:
+        meta_path = meta_entries[0]
+        unity_ev.append(meta_path[len(app_prefix) :] if app_prefix and meta_path.startswith(app_prefix) else meta_path)
+        if zf is not None:
+            hdr = zf.read(meta_path)[:12]
+            if len(hdr) >= 8:
+                std_magic = hdr[:4] == UNITY_METADATA_MAGIC
+                meta_ver = struct.unpack_from("<I", hdr, 4)[0] if std_magic else None
+                engine_artifacts["unity_global_metadata"] = {
+                    "entry": meta_path,
+                    "standard_magic": std_magic,
+                    "metadata_version": meta_ver,
+                    "likely_encrypted": not std_magic,
+                }
+    if unity_ev:
+        add_stack("unity-il2cpp", "Unity IL2CPP", "game-engine", unity_ev)
+
+    # 4. React Native (Hermes Bytecode vs Metro JS)
+    rn_hermes_ev = []
+    rn_metro_ev = []
+    if "hermes.framework" in fw_lower:
+        rn_hermes_ev.append(f"Frameworks/{fw_lower['hermes.framework']}")
+    jsbundle_entries = [n for n in names if n.lower().endswith(".jsbundle")]
+    if jsbundle_entries and zf is not None:
+        bundle_path = jsbundle_entries[0]
+        rel_bundle = bundle_path[len(app_prefix) :] if app_prefix and bundle_path.startswith(app_prefix) else bundle_path
+        hdr = zf.read(bundle_path)[:16]
+        if hdr.startswith(HERMES_HBC_MAGIC) and len(hdr) >= 12:
+            hbc_ver = struct.unpack_from("<I", hdr, 8)[0]
+            rn_hermes_ev.append(f"{rel_bundle} (Hermes HBC v{hbc_ver})")
+            engine_artifacts["hermes_bytecode"] = {"entry": bundle_path, "hbc_version": hbc_ver}
+        else:
+            rn_metro_ev.append(rel_bundle)
+    if "react.framework" in fw_lower or "react-core" in dylibs_lower:
+        (rn_hermes_ev if rn_hermes_ev else rn_metro_ev).append("React.framework")
+    if rn_hermes_ev:
+        add_stack("react-native-hermes", "React Native (Hermes Bytecode)", "cross-platform", rn_hermes_ev)
+    elif rn_metro_ev:
+        add_stack("react-native-metro", "React Native (Metro JS)", "cross-platform", rn_metro_ev)
+
+    # 5. Hybrid WebView (Capacitor / Cordova / Standalone Weex)
+    hybrid_ev = []
+    for key in ("capacitor.framework", "cordova.framework", "weexsdk.framework"):
+        if key in fw_lower and not (key == "weexsdk.framework" and uniapp_ev):
+            hybrid_ev.append(f"Frameworks/{fw_lower[key]}")
+    if any(r in ("capacitor.config.json", "public/index.html", "www/index.html") for r in rel_lower):
+        if any(r in ("capacitor.config.json", "config.xml") for r in rel_lower):
+            hybrid_ev.append("Hybrid WebView bundle (www/ or public/)")
+    if hybrid_ev:
+        add_stack("hybrid-webview", "Hybrid WebView (Capacitor/Cordova/Weex)", "hybrid", hybrid_ev)
+
+    # 6. Native Swift
+    swift_ev = []
+    if main_macho.get("has_swift_metadata"):
+        swift_ev.append("__swift5_* Mach-O sections")
+    if "libswiftcore" in dylibs_lower or any(k.startswith("libswift") for k in fw_lower):
+        swift_ev.append("libswiftCore linkage")
+    if swift_ev:
+        add_stack("native-swift", "Native Swift", "native", swift_ev)
+
+    # 7. Native Objective-C
+    objc_ev = []
+    if main_macho.get("has_objc_metadata"):
+        objc_ev.append("__objc_* Mach-O sections")
+    if "libobjc.a.dylib" in dylibs_lower:
+        objc_ev.append("libobjc.A.dylib linkage")
+    if objc_ev:
+        add_stack("native-objc", "Native Objective-C", "native", objc_ev)
+
+    if not detected:
+        add_stack("native-c-cpp", "Native C/C++ Mach-O", "native", ["No ObjC/Swift/cross-platform markers"])
+
+    # Determine primary stack (cross-platform/game engines take routing priority over host Swift/ObjC shell)
+    non_native = [s for s in detected if s["category"] != "native"]
+    if non_native:
+        primary_stack = non_native[0]["id"]
+    elif any(s["id"] == "native-swift" for s in detected) and any(s["id"] == "native-objc" for s in detected):
+        primary_stack = "native-swift+objc"
+    else:
+        primary_stack = detected[0]["id"]
+
+    return detected, primary_stack, engine_artifacts
+
+
+def _build_workflow_routing(primary_stack, detected_stacks, any_encrypted, encrypted_frameworks, engine_artifacts):
+    stack_ids = {s["id"] for s in detected_stacks}
+    skills = ["ios-macho-re"]
+    hints = []
+
+    if any_encrypted:
+        if encrypted_frameworks:
+            hints.append(
+                f"FairPlay cryptid=1 detected (main or frameworks: {', '.join(encrypted_frameworks)}): "
+                "STOP static decompilation until decrypted on an authorized test device and re-verified as cryptid=0."
+            )
+        else:
+            hints.append(
+                "FairPlay cryptid=1 detected on main executable: STOP static decompilation until decrypted "
+                "on an authorized test device and re-verified as cryptid=0."
+            )
+
+    if "flutter" in stack_ids:
+        skills.append("flutter-https-capture")
+        hints.append(
+            "Flutter detected: business logic lives in `Frameworks/App.framework` (Dart AOT) and TLS uses BoringSSL "
+            "inside `Frameworks/Flutter.framework`. Use `flutter-https-capture` + `frida17_flutter_boringssl_bypass.js`."
+        )
+
+    if stack_ids & {"uniapp", "unity-il2cpp", "react-native-hermes", "react-native-metro"}:
+        skills.append("il2cpp-hermes-miniapp")
+        if "uniapp" in stack_ids:
+            hints.append(
+                "UniApp / DCloud detected: inspect `apps/__UNI__*/www/app-service.js` and `Pandora`/`DCUni` bridges before reversing native Mach-O."
+            )
+        if "unity-il2cpp" in stack_ids:
+            meta = engine_artifacts.get("unity_global_metadata", {})
+            if meta.get("likely_encrypted"):
+                hints.append(
+                    "Unity IL2CPP detected with NON-STANDARD `global-metadata.dat` magic (likely encrypted): "
+                    "use `frida-il2cpp-bridge` runtime dump instead of static `Il2CppDumper`."
+                )
+            else:
+                hints.append(
+                    "Unity IL2CPP detected: run `Il2CppDumper` on `UnityFramework` + `global-metadata.dat`, then restore symbols in IDA/Ghidra."
+                )
+        if "react-native-hermes" in stack_ids:
+            hbc_ver = engine_artifacts.get("hermes_bytecode", {}).get("hbc_version")
+            hints.append(
+                f"React Native Hermes bytecode detected (HBC v{hbc_ver}): decompile `.jsbundle` with `hermes-dec`/`hbctool` "
+                "and inspect `RCT_EXPORT_METHOD` native bridges."
+            )
+
+    if "native-swift" in stack_ids:
+        hints.append(
+            "Swift metadata detected: pure Swift `struct`/`final` functions use static direct dispatch (hook via `mod.base.add(offset)` + `frida17_ios_runtime_inspector.js`)."
+        )
+    if "native-objc" in stack_ids:
+        hints.append(
+            "Objective-C runtime detected: start with `frida17_ios_network_and_pinning.js` and `frida17_ios_crypto_tracer.js` to capture plaintext HTTP & CommonCrypto vectors."
+        )
+
+    skills.append("anti-analysis-bypass")
+    skills.append("protocol-sign-reconstruct")
+
+    # Deduplicate while preserving order
+    ordered_skills = []
+    for sk in skills:
+        if sk not in ordered_skills:
+            ordered_skills.append(sk)
+
+    return ordered_skills, hints
 
 
 def inspect_target(path):
@@ -190,11 +506,15 @@ def inspect_target(path):
                     raise TriageError("MISSING_IPA_EXECUTABLE", f"Executable {exec_entry} missing from IPA", exit_code=3)
                 main_macho = parse_macho_bytes(zf.read(exec_entry), exec_entry)
 
-                frameworks = [
-                    n.split("/Frameworks/")[1].split("/")[0]
-                    for n in names
-                    if f"{app_dir}/Frameworks/" in n and ".framework/" in n
-                ]
+                frameworks, framework_reports, encrypted_frameworks = _scan_embedded_frameworks(zf, names, app_dir)
+                tech_stacks, primary_stack, engine_artifacts = _classify_tech_stack(
+                    main_macho, names=names, zf=zf, app_dir=app_dir, embedded_frameworks=frameworks
+                )
+                any_encrypted = bool(main_macho.get("fairplay_encrypted")) or bool(encrypted_frameworks)
+                recommended_skills, workflow_hints = _build_workflow_routing(
+                    primary_stack, tech_stacks, any_encrypted, encrypted_frameworks, engine_artifacts
+                )
+
                 return {
                     "ok": True,
                     "type": "IPA Archive",
@@ -202,8 +522,16 @@ def inspect_target(path):
                     "bundle_id": info.get("CFBundleIdentifier"),
                     "version": info.get("CFBundleShortVersionString"),
                     "min_ios": info.get("MinimumOSVersion"),
+                    "primary_stack": primary_stack,
+                    "tech_stacks": tech_stacks,
+                    "engine_artifacts": engine_artifacts,
+                    "any_fairplay_encrypted": any_encrypted,
+                    "encrypted_frameworks": encrypted_frameworks,
                     "executable": main_macho,
-                    "embedded_frameworks": sorted(set(frameworks)),
+                    "embedded_frameworks": frameworks,
+                    "framework_reports": framework_reports,
+                    "recommended_skills": recommended_skills,
+                    "workflow_hints": workflow_hints,
                 }
         except zipfile.BadZipFile as exc:
             raise TriageError("CORRUPTED_IPA_ZIP", f"Invalid IPA ZIP archive ({exc}): {path}", exit_code=3)
@@ -216,17 +544,31 @@ def inspect_target(path):
     except OSError as exc:
         raise TriageError("IO_ERROR", f"Cannot read file ({exc}): {path}", exit_code=2)
 
+    main_macho = parse_macho_bytes(buf, os.path.basename(path))
+    tech_stacks, primary_stack, engine_artifacts = _classify_tech_stack(main_macho)
+    any_encrypted = bool(main_macho.get("fairplay_encrypted"))
+    recommended_skills, workflow_hints = _build_workflow_routing(
+        primary_stack, tech_stacks, any_encrypted, [], engine_artifacts
+    )
+
     return {
         "ok": True,
         "type": "Mach-O Binary",
         "file": os.path.abspath(path),
-        "executable": parse_macho_bytes(buf, os.path.basename(path)),
+        "primary_stack": primary_stack,
+        "tech_stacks": tech_stacks,
+        "any_fairplay_encrypted": any_encrypted,
+        "executable": main_macho,
+        "recommended_skills": recommended_skills,
+        "workflow_hints": workflow_hints,
     }
 
 
 def main():
     _configure_utf8_stdio()
-    parser = argparse.ArgumentParser(description="Inspect iOS IPA / Mach-O FairPlay cryptid and runtime metadata.")
+    parser = argparse.ArgumentParser(
+        description="Inspect iOS IPA / Mach-O FairPlay cryptid, embedded frameworks, and app tech stack."
+    )
     parser.add_argument("target", help="Path to .ipa or Mach-O binary")
     parser.add_argument("--json", action="store_true", help="Output JSON")
     args = parser.parse_args()
@@ -248,13 +590,23 @@ def main():
     print(f"=== iOS Triage Report ({rep['type']}): {os.path.basename(rep['file'])} ===")
     if rep["type"] == "IPA Archive":
         print(f"Bundle ID       : {rep['bundle_id']} (v{rep['version']}, min iOS {rep['min_ios']})")
-        print(f"Frameworks      : {', '.join(rep['embedded_frameworks']) or 'None'}")
+        print(f"Frameworks ({len(rep['embedded_frameworks'])})  : {', '.join(rep['embedded_frameworks']) or 'None'}")
+        if rep["encrypted_frameworks"]:
+            print(f"Encrypted FWs   : {', '.join(rep['encrypted_frameworks'])} (cryptid=1!)")
+    print(f"Primary Stack   : {rep['primary_stack']}")
+    print(f"Detected Stacks : {', '.join(s['name'] for s in rep['tech_stacks'])}")
     print(f"Architecture    : {exe.get('arch')} (Universal Fat: {bool(exe.get('fat_universal'))})")
     print(
         f"FairPlay cryptid: {exe.get('fairplay_cryptid')} -> "
         f"{'ENCRYPTED (STOP STATIC DECOMPILATION!)' if exe.get('fairplay_encrypted') else 'Decrypted (Ready for IDA/Ghidra)'}"
     )
-    print(f"Metadata        : ObjC={exe.get('has_objc_metadata')} | Swift={exe.get('has_swift_metadata')} | __RESTRICT={exe.get('has_restrict_segment')}")
+    print(
+        f"Metadata        : ObjC={exe.get('has_objc_metadata')} | "
+        f"Swift={exe.get('has_swift_metadata')} | __RESTRICT={exe.get('has_restrict_segment')}"
+    )
+    print(f"Skill Routing   : {' -> '.join(rep['recommended_skills'])}")
+    for hint in rep.get("workflow_hints", []):
+        print(f"  * {hint}")
 
 
 if __name__ == "__main__":

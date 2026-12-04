@@ -17,7 +17,7 @@
 
 <p align="center">
   <a href="https://github.com/muyang520/awesome-mobile-re-mcp-skills/actions/workflows/validate.yml"><img src="https://github.com/muyang520/awesome-mobile-re-mcp-skills/actions/workflows/validate.yml/badge.svg" alt="Validate Skills & Configs" /></a>
-  <img src="https://img.shields.io/badge/Version-v2.2.0-2563EB?style=flat-square" alt="v2.2.0" />
+  <img src="https://img.shields.io/badge/Version-v2.3.0-2563EB?style=flat-square" alt="v2.3.0" />
   <img src="https://img.shields.io/badge/MCP%20Repos-50%2B%20HTTP%20Audited-0F172A?style=flat-square" alt="50+ MCP repos with periodic HTTP audits" />
   <img src="https://img.shields.io/badge/Agent%20Skills-9%20Domain%20SOPs%20%2B%20CLIs-10B981?style=flat-square" alt="9 Skills + CLIs" />
   <a href="https://github.com/muyang520/awesome-mobile-re-mcp-skills/stargazers"><img src="https://img.shields.io/github/stars/muyang520/awesome-mobile-re-mcp-skills?style=flat-square&color=F59E0B" alt="GitHub Stars" /></a>
@@ -40,7 +40,7 @@
 3. **跨端与加密盲区**：未校验 iOS FairPlay `cryptid`、安卓 `.init_array` 字符串加密、Unity `global-metadata.dat` 魔数或 Hermes `.hbc` 字节码就直接静态反编译；
 4. **签名还原无真值对账**：AI 凭猜想生成 Python AES/HMAC 脚本，因 Hex 大小写、JSON 紧凑序列化或有符号 `byte` 细节差异，算出的结果与真实抓包完全不一致。
 
-为此，本仓库提供一套真正工程闭环的 **「9 大移动端逆向 `SKILL.md` + 5 个零依赖 Python 初筛/证据脚本 + 4 个 Frida 17 脚本 + `install.py --doctor` 主机诊断 + `install.py --device-info` 真机目标预检 + 50+ 定期 HTTP 巡验的逆向 MCP 链接矩阵」**。
+为此，本仓库提供一套真正工程闭环的 **「9 大移动端逆向 `SKILL.md` + 5 个零依赖 Python 初筛/证据脚本 + 8 个 Frida 17 安卓/iOS 实战脚本 + `install.py --doctor` 主机诊断 + `install.py --device-info` 真机目标预检 + 50+ 定期 HTTP 巡验的逆向 MCP 链接矩阵」**。
 
 ---
 
@@ -99,7 +99,7 @@ flowchart LR
 | **02** | **[`flutter-https-capture`](./skills/flutter-https-capture/SKILL.md)** | [`frida17_flutter_boringssl_bypass.js`](./skills/flutter-https-capture/scripts/frida17_flutter_boringssl_bypass.js) | **Flutter 抓包三层诊断流**：强制前置排查 VPN/TUN 透明路由与 UDP `:443` QUIC 阻断；完整内置 `mitmproxy --emudhra` 四大硬边界（含 2026.10 系统 CA 吊销检查）、`reFlutter` 签名排错与 BoringSSL 延迟加载 Hook 脚本。 |
 | **03** | **[`android-frida-hook`](./skills/android-frida-hook/SKILL.md)** | [`frida17_android_swiss_army.js`](./skills/android-frida-hook/scripts/frida17_android_swiss_army.js) | **Frida 16/17 兼容安卓 Hook 规范**：彻底拦截已废弃的 `Memory.*` 崩溃调用；自动遍历混淆重载（`.overloads`）、安全 Hex 序列化 `byte[]` 密文、多 `DexClassLoader` 自动回退切换，以及 VPN/代理检测绕过模板。 |
 | **04** | **[`so-jni-triage`](./skills/so-jni-triage/SKILL.md)** | [`elf_so_triage.py`](./skills/so-jni-triage/scripts/elf_so_triage.py)<br>[`frida17_jni_and_init_tracer.js`](./skills/so-jni-triage/scripts/frida17_jni_and_init_tracer.js) | **安卓 Native SO 与 OLLVM 破局**：纯 Python 直接从 `PT_DYNAMIC` 解析被抹节表的加壳 SO（提取 `.init_array` 构造器、`JNI_OnLoad` 与 AES/SM4/SHA256/ChaCha20/TEA 常量）；2 秒打印 `RegisterNatives` 静态偏移；遇到平坦化立即引导切换 `Unidbg + trace-ui` 逆向污点追踪。 |
-| **05** | **[`ios-macho-re`](./skills/ios-macho-re/SKILL.md)** | [`macho_ipa_triage.py`](./skills/ios-macho-re/scripts/macho_ipa_triage.py) | **跨平台 iOS IPA 脱壳校验与 Mach-O 分析**：无需 macOS `otool`，在 Windows/Linux 下直接解析 IPA 二进制 `Info.plist` 与 `LC_ENCRYPTION_INFO_64`（`cryptid` 0/1 门禁），区分 ObjC `objc_msgSend` 与 Swift 静态派发，附 LLDB ASLR Slide 断点公式。 |
+| **05** | **[`ios-macho-re`](./skills/ios-macho-re/SKILL.md)** | [`macho_ipa_triage.py`](./skills/ios-macho-re/scripts/macho_ipa_triage.py)<br>[`frida17_ios_crypto_tracer.js`](./skills/ios-macho-re/scripts/frida17_ios_crypto_tracer.js)<br>[`frida17_ios_network_and_pinning.js`](./skills/ios-macho-re/scripts/frida17_ios_network_and_pinning.js)<br>[`frida17_ios_anti_detect.js`](./skills/ios-macho-re/scripts/frida17_ios_anti_detect.js)<br>[`frida17_ios_runtime_inspector.js`](./skills/ios-macho-re/scripts/frida17_ios_runtime_inspector.js) | **iOS 全技术栈自动分流与成套 Frida 17 实战脚本**：无需 macOS `otool`，跨平台解析主二进制及全部内嵌 `.framework` 的 FairPlay `cryptid`，自动识别 **OC / Swift / Flutter / UniApp / React Native (Hermes) / Unity IL2CPP / Hybrid WebView** 并路由工作流；配套 **CommonCrypto 算法自吐、NSURLSession 明文抓包与原生 TLS Pinning 辅助、越狱/反调试探针（probe/bypass 双模式）及运行时 ASLR Slide/ObjC 映射脚本**。 |
 | **06** | **[`anti-analysis-bypass`](./skills/anti-analysis-bypass/SKILL.md)** | [`frida17_anti_detect_probe.js`](./skills/anti-analysis-bypass/scripts/frida17_anti_detect_probe.js) | **反调试、反 Frida 与环境风控无损探针**：3 秒定位退前拉起的监控线程（`pthread_create` `mod!offset`）、敏感文件扫描（`/proc/self/maps`）及内联 `svc #0` / `svc #0x80` 系统调用字节码特征，客观划清软件检测与硬件 TEE Key Attestation 的真实边界。 |
 | **07** | **[`il2cpp-hermes-miniapp`](./skills/il2cpp-hermes-miniapp/SKILL.md)** | 联动 `apk_packer_detector.py` | **三大非原生跨端引擎逆向**：覆盖 **Unity IL2CPP**（`global-metadata.dat` `AF 1B B1 FA` 加密校验、`Il2CppDumper` 与 `frida-il2cpp-bridge`）、**React Native Hermes**（`.hbc` 字节码魔数识别与反编译）及小程序/UniApp 解包流。 |
 | **08** | **[`protocol-sign-reconstruct`](./skills/protocol-sign-reconstruct/SKILL.md)** | [`http_packet_differ.py`](./skills/protocol-sign-reconstruct/scripts/http_packet_differ.py) | **HTTP 接口签名差分与 1:1 真值对账还原**：自动对比多组抓包请求，按位长与熵特征分类时间戳、UUID、MD5/SHA256/AES 字段；强制用 Frida 实测向量通过 Python `assert actual == expected` 做字节级校验收尾。 |

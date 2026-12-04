@@ -1,8 +1,8 @@
 {
   "name": "muyang-re-skills",
   "displayName": "Awesome Mobile RE & AI Skills",
-  "version": "2.2.0",
-  "description": "9 production-grade Android & iOS Reverse Engineering Agent Skills (APK unpacking, Flutter capture, Frida 17 hooking, Native SO/JNI & OLLVM triage, iOS Mach-O analysis, anti-analysis bypass, IL2CPP/Hermes engines, 1:1 protocol signature reconstruction, and an evidence-driven device UI/traffic/static/dynamic orchestrator), zero-dependency CLI analyzers, and 50+ curated MCP repository links with periodic HTTP audits.",
+  "version": "2.3.0",
+  "description": "9 production-grade Android & iOS Reverse Engineering Agent Skills (APK unpacking, Flutter capture, Frida 17 Android/iOS hooking & CommonCrypto/TLS/anti-detect scripts, Native SO/JNI & OLLVM triage, iOS IPA tech-stack & Mach-O analysis, anti-analysis bypass, IL2CPP/Hermes engines, 1:1 protocol signature reconstruction, and an evidence-driven device UI/traffic/static/dynamic orchestrator), zero-dependency CLI analyzers, and 50+ curated MCP repository links with periodic HTTP audits.",
   "logo": "assets/logo.svg",
   "author": {
     "name": "Muyang (@muyang520)",

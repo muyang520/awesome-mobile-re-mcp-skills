@@ -5,6 +5,22 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.0] - 2026-12-04
+
+### Added
+- **iOS IPA Full Tech-Stack Auto-Router & Embedded Framework `cryptid` Scanner (`macho_ipa_triage.py`)**: Automatically scans both the main Mach-O executable and every embedded `Frameworks/*.framework` binary for FairPlay `cryptid`, classifies **Native Objective-C, Native Swift, Flutter, UniApp (DCloud), React Native (Hermes `.hbc` version / Metro JS), Unity IL2CPP (`global-metadata.dat` magic check), and Hybrid WebView (Capacitor/Cordova/Weex)**, and outputs `primary_stack`, `recommended_skills`, and `workflow_hints`.
+- **4 Production Frida 16 & 17 iOS Analysis Scripts (`skills/ios-macho-re/scripts/`)**:
+  - `frida17_ios_crypto_tracer.js`: CommonCrypto (`CCCrypt`, streaming `CCCryptorCreate`/`Update`/`Release`, `CC_MD5`/`CC_SHA1`/`CC_SHA256`/`CC_SHA512`, `CCHmac`, `CCKeyDerivationPBKDF`) and `SecKeyEncrypt`/`SecKeyDecrypt` auto-tracer with key/IV/input/output previews and caller offsets.
+  - `frida17_ios_network_and_pinning.js`: `NSURLSession` / `NSMutableURLRequest` plaintext request & dynamic header capture plus toggleable `SecTrustEvaluateWithError`, `SecTrustEvaluate`, `nw_tls_create_peer_trust`, and `AFSecurityPolicy` TLS pinning diagnostics/helpers.
+  - `frida17_ios_anti_detect.js`: Dual-mode (`probe` / `bypass`) iOS jailbreak & anti-debug helper covering `ptrace(PT_DENY_ATTACH)`, `sysctl(P_TRACED)`, POSIX filesystem probes (`stat`/`lstat`/`access`/`fopen`), `NSFileManager`, `UIApplication - canOpenURL:`, `_dyld_get_image_name`, and ARM64 inline `svc #0x80` scanning.
+  - `frida17_ios_runtime_inspector.js`: Read-only runtime Mach-O `LC_ENCRYPTION_INFO_64` status audit, ASLR slide table, `idaToRuntime` / `runtimeToIda` address converter, and bounded ObjC `findClasses` / `listMethods` RPC helpers.
+
+### Changed
+- **iOS Skills & Full-Flow Orchestration**: Updated `ios-macho-re/SKILL.md`, `mobile-auto-re-orchestrator/references/ios-full-flow.md`, `anti-analysis-bypass/SKILL.md`, `il2cpp-hermes-miniapp/SKILL.md`, `plugin.json`, `.claude-plugin/plugin.json`, `README.md`, `README_EN.md`, and `llms.txt` to integrate automatic iOS tech-stack routing and the 4 new Frida 17 iOS scripts.
+- **Test Suite (`tests/test_all.py`)**: Expanded V8 mock runtime execution to verify all **8** Frida 17 JS scripts under both Linux/Android and Darwin/iOS (`ObjC`, `libcommonCrypto.dylib`, `Security`, Mach-O header) sandboxes, and added comprehensive `.ipa` tech-stack + encrypted embedded-framework fixtures.
+
+---
+
 ## [2.2.0] - 2026-12-01
 
 ### Added

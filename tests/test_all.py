@@ -162,18 +162,20 @@ class TestRepositoryV22(unittest.TestCase):
 
     def test_03_frida17_js_syntax_lint_and_v8_mock_execution(self):
         js_files = sorted(glob.glob(os.path.join(REPO_ROOT, "skills", "*", "scripts", "*.js")))
-        self.assertEqual(len(js_files), 4)
+        self.assertEqual(len(js_files), 8)
         banned_frida16 = [
             "Memory.readUtf8String",
             "Memory.readCString",
             "Memory.readByteArray",
             "Memory.writeByteArray",
             "Memory.readPointer",
+            "Memory.readU32",
+            "Module.findExportByName",
         ]
         for js in js_files:
             src = read_text(js)
             for bad in banned_frida16:
-                self.assertNotIn(bad, src, f"Removed Frida 17 API {bad} in {js}")
+                self.assertNotIn(bad, src, f"Removed/deprecated Frida 17 API {bad} in {js}")
 
         node_bin = shutil.which("node")
         if node_bin:
@@ -181,28 +183,64 @@ class TestRepositoryV22(unittest.TestCase):
             const fs = require('fs');
             const vm = require('vm');
             const file = process.argv[1];
+            const targetPlatform = process.argv[2] || 'linux';
             const code = fs.readFileSync(file, 'utf8');
             let hookedCount = 0;
-            const fakePtr = (v) => ({
-              isNull: () => false,
-              add: () => fakePtr(v),
-              sub: () => '0x1234',
-              readPointer: () => fakePtr(v),
-              readCString: () => 'demoSym',
-              readUtf8String: () => '/data/app/com.demo/lib/arm64/libsec.so',
-              toInt32: () => 1,
-              replace: () => {},
-              toString: () => '0x70001234'
-            });
-            const fakeMod = {
-              name: 'libsec.so',
-              path: '/data/app/com.demo/lib/arm64/libsec.so',
-              base: fakePtr(0x70000000),
-              size: 0x4000,
-              findExportByName: () => fakePtr(0x70000100),
-              enumerateSymbols: () => [{ name: '_ZN3art3JNI15RegisterNativesEP7_JNIEnv', address: fakePtr(0x70000200) }],
-              enumerateRanges: () => [{ base: fakePtr(0x70000000), size: 0x1000 }]
+
+            const fakePtr = (v) => {
+              const num = typeof v === 'string' ? parseInt(v, 16) || 0 : Number(v || 0);
+              return {
+                _v: num,
+                isNull: () => num === 0,
+                add: (delta) => fakePtr(num + (typeof delta === 'object' && delta ? delta._v : Number(delta || 0))),
+                sub: (delta) => fakePtr(num - (typeof delta === 'object' && delta ? delta._v : Number(delta || 0))),
+                compare: (other) => {
+                  const ov = typeof other === 'object' && other ? other._v : Number(other || 0);
+                  return num === ov ? 0 : (num > ov ? 1 : -1);
+                },
+                readPointer: () => fakePtr(0x70001000),
+                readCString: () => 'demoSym',
+                readUtf8String: () => targetPlatform === 'darwin'
+                  ? '/private/var/containers/Bundle/Application/Demo.app/Demo'
+                  : '/data/app/com.demo/lib/arm64/libsec.so',
+                readByteArray: (len) => new Uint8Array(Math.min(len || 4, 16)).buffer,
+                readU32: () => (num === 0x104000000 ? 0xfeedfacf : (num === 0x104000010 ? 1 : (num === 0x104000014 ? 24 : (num === 0x104000020 ? 0x2c : (num === 0x104000024 ? 24 : 0))))),
+                readS32: () => 1,
+                readUInt: () => 16,
+                writeU32: () => {},
+                writePointer: () => {},
+                toInt32: () => 1,
+                replace: () => {},
+                toString: () => '0x' + Math.max(0, num).toString(16)
+              };
             };
+
+            const isDarwin = targetPlatform === 'darwin';
+            const fakeMod = {
+              name: isDarwin ? 'DemoApp' : 'libsec.so',
+              path: isDarwin
+                ? '/private/var/containers/Bundle/Application/UUID/DemoApp.app/DemoApp'
+                : '/data/app/com.demo/lib/arm64/libsec.so',
+              base: fakePtr(isDarwin ? 0x104000000 : 0x70000000),
+              size: 0x4000,
+              findExportByName: () => fakePtr(isDarwin ? 0x104000100 : 0x70000100),
+              enumerateSymbols: () => [{ name: '_ZN3art3JNI15RegisterNativesEP7_JNIEnv', address: fakePtr(0x70000200) }],
+              enumerateRanges: () => [{ base: fakePtr(isDarwin ? 0x104000000 : 0x70000000), size: 0x1000 }]
+            };
+
+            const fakeMethod = { implementation: fakePtr(0x104000300) };
+            const fakeObjCClass = {
+              $ownMethods: ['- signWithParams:'],
+              '- signWithParams:': fakeMethod,
+              '- dataTaskWithRequest:completionHandler:': fakeMethod,
+              '- dataTaskWithRequest:': fakeMethod,
+              '- uploadTaskWithRequest:fromData:completionHandler:': fakeMethod,
+              '- setValue:forHTTPHeaderField:': fakeMethod,
+              '- evaluateServerTrust:forDomain:': fakeMethod,
+              '- fileExistsAtPath:': fakeMethod,
+              '- canOpenURL:': fakeMethod,
+            };
+
             const sandbox = {
               console: { log: () => {} },
               ptr: fakePtr,
@@ -210,20 +248,36 @@ class TestRepositoryV22(unittest.TestCase):
               setInterval: () => 1,
               clearInterval: () => {},
               rpc: { exports: {} },
-              Memory: { scanSync: () => [{ address: fakePtr(0x70000500) }] },
+              Memory: {
+                scanSync: () => [{ address: fakePtr(isDarwin ? 0x104000500 : 0x70000500) }],
+                allocUtf8String: () => fakePtr(0x104000900)
+              },
               Interceptor: { attach: () => { hookedCount++; } },
               Process: {
                 id: 4242,
                 arch: 'arm64',
-                platform: 'linux',
+                platform: targetPlatform,
                 pointerSize: 8,
                 findModuleByName: () => fakeMod,
                 getModuleByName: () => fakeMod,
                 findModuleByAddress: () => fakeMod,
                 enumerateModules: () => [fakeMod]
               },
+              ObjC: {
+                available: isDarwin,
+                classes: {
+                  NSURLSession: fakeObjCClass,
+                  NSMutableURLRequest: fakeObjCClass,
+                  AFSecurityPolicy: fakeObjCClass,
+                  NSFileManager: fakeObjCClass,
+                  UIApplication: fakeObjCClass,
+                  TargetSignManager: fakeObjCClass
+                },
+                Object: function() { return { toString: () => 'mockObj' }; },
+                selectorAsString: () => 'mockSel:'
+              },
               Java: {
-                available: true,
+                available: !isDarwin,
                 vm: { tryGetEnv: () => ({ getClassName: () => 'com.demo.Sign' }) },
                 classFactory: { loader: null },
                 perform: (fn) => fn(),
@@ -240,12 +294,35 @@ class TestRepositoryV22(unittest.TestCase):
               }
             };
             vm.runInNewContext(code, sandbox, { filename: file });
+            const ex = sandbox.rpc.exports || {};
+            if (isDarwin && file.includes('frida17_ios_runtime_inspector')) {
+              const mods = ex.inspectAppModules();
+              if (!Array.isArray(mods) || mods.length !== 1 || mods[0].cryptid !== 0) {
+                throw new Error('Unexpected inspectAppModules output: ' + JSON.stringify(mods));
+              }
+              if (ex.findClasses('TargetSign').length !== 1) throw new Error('findClasses failed');
+              if (ex.listMethods('TargetSignManager').length !== 1) throw new Error('listMethods failed');
+              if (ex.idaToRuntime('DemoApp', '0x100001234') !== '0x104001234') throw new Error('idaToRuntime failed');
+              const back = ex.runtimeToIda('0x104001234');
+              if (!back || back.idaAddr !== '0x100001234') throw new Error('runtimeToIda failed');
+            }
+            if (isDarwin && file.includes('frida17_ios_anti_detect')) {
+              if (ex.getMode() !== 'probe' || ex.setMode('bypass') !== 'bypass') throw new Error('mode toggle failed');
+              if (hookedCount < 5) throw new Error('Expected iOS anti-detect hooks to install');
+            }
+            if (isDarwin && file.includes('frida17_ios_crypto_tracer') && hookedCount < 5) {
+              throw new Error('Expected iOS crypto tracer hooks to install');
+            }
+            if (isDarwin && file.includes('frida17_ios_network_and_pinning') && hookedCount < 4) {
+              throw new Error('Expected iOS network/pinning hooks to install');
+            }
             """
             for js in js_files:
                 chk = subprocess.run([node_bin, "--check", js], capture_output=True, text=True)
                 self.assertEqual(chk.returncode, 0, chk.stderr)
-                run = subprocess.run([node_bin, "-e", harness, js], capture_output=True, text=True)
-                self.assertEqual(run.returncode, 0, f"V8 mock execution failed for {js}: {run.stderr}")
+                for plat in ("linux", "darwin"):
+                    run = subprocess.run([node_bin, "-e", harness, js, plat], capture_output=True, text=True)
+                    self.assertEqual(run.returncode, 0, f"V8 mock execution failed for {js} ({plat}): {run.stderr}")
 
     def test_04_apk_triage_and_windows_default_encoding(self):
         script = os.path.join(REPO_ROOT, "skills", "android-dex-unpacking", "scripts", "apk_packer_detector.py")
@@ -340,13 +417,35 @@ class TestRepositoryV22(unittest.TestCase):
     def test_06_ios_ipa_and_universal_fat_macho(self):
         script = os.path.join(REPO_ROOT, "skills", "ios-macho-re", "scripts", "macho_ipa_triage.py")
         with tempfile.TemporaryDirectory() as td:
-            def make_slice(cputype, cryptid):
-                lc_enc = struct.pack("<IIIII", 0x2C, 24, 4096, 8192, cryptid) + b"\x00" * 4
-                mh = struct.pack("<IIIIIIII", 0xFEEDFACF, cputype, 0, 2, 1, len(lc_enc), 0x200000, 0)
-                return mh + lc_enc
+            def make_macho64(cputype, cryptid, section_names=None, dylibs=None):
+                cmds = []
+                cmds.append(struct.pack("<IIIII", 0x2C, 24, 4096, 8192, cryptid) + b"\x00" * 4)
+                if section_names:
+                    seg_size = 72 + 80 * len(section_names)
+                    seg_hdr = (
+                        struct.pack("<II", 0x19, seg_size)
+                        + b"__TEXT".ljust(16, b"\x00")
+                        + struct.pack("<QQQQIIII", 0, 0, 0, 0, 0, 0, len(section_names), 0)
+                    )
+                    sects = b"".join(
+                        sname.encode("ascii").ljust(16, b"\x00")
+                        + b"__TEXT".ljust(16, b"\x00")
+                        + b"\x00" * 48
+                        for sname in section_names
+                    )
+                    cmds.append(seg_hdr + sects)
+                for dl in dylibs or []:
+                    raw_name = dl.encode("utf-8") + b"\x00"
+                    pad = (8 - ((24 + len(raw_name)) % 8)) % 8
+                    cmdsize = 24 + len(raw_name) + pad
+                    cmds.append(struct.pack("<IIIIII", 0x0C, cmdsize, 24, 0, 0, 0) + raw_name + b"\x00" * pad)
+                cmd_blob = b"".join(cmds)
+                mh = struct.pack("<IIIIIIII", 0xFEEDFACF, cputype, 0, 2, len(cmds), len(cmd_blob), 0x200000, 0)
+                return mh + cmd_blob
 
-            slice_x64 = make_slice(0x01000007, 0)
-            slice_arm64 = make_slice(0x0100000C, 1)
+            # 1) Universal Fat Mach-O
+            slice_x64 = make_macho64(0x01000007, 0)
+            slice_arm64 = make_macho64(0x0100000C, 1)
             off1 = 64
             off2 = 64 + len(slice_x64)
             fat_hdr = (
@@ -369,6 +468,73 @@ class TestRepositoryV22(unittest.TestCase):
             self.assertEqual(len(rep["executable"]["slices"]), 2)
             self.assertEqual(rep["executable"]["arch"], "ARM64")
             self.assertTrue(rep["executable"]["fairplay_encrypted"])
+
+            # 2) Flutter IPA with decrypted main binary + encrypted embedded framework (cryptid=1)
+            flutter_ipa = os.path.join(td, "FlutterDemo.ipa")
+            plist_bytes = plistlib.dumps(
+                {
+                    "CFBundleIdentifier": "com.demo.flutter",
+                    "CFBundleExecutable": "FlutterDemo",
+                    "CFBundleShortVersionString": "2.3.0",
+                    "MinimumOSVersion": "14.0",
+                },
+                fmt=plistlib.FMT_BINARY,
+            )
+            main_bin = make_macho64(0x0100000C, 0, section_names=["__objc_methname", "__swift5_types"])
+            fw_flutter = make_macho64(0x0100000C, 0)
+            fw_biz_enc = make_macho64(0x0100000C, 1)
+            with zipfile.ZipFile(flutter_ipa, "w") as zf:
+                zf.writestr("Payload/FlutterDemo.app/Info.plist", plist_bytes)
+                zf.writestr("Payload/FlutterDemo.app/FlutterDemo", main_bin)
+                zf.writestr("Payload/FlutterDemo.app/Frameworks/Flutter.framework/Flutter", fw_flutter)
+                zf.writestr("Payload/FlutterDemo.app/Frameworks/App.framework/App", fw_flutter)
+                zf.writestr("Payload/FlutterDemo.app/Frameworks/BizCrypto.framework/BizCrypto", fw_biz_enc)
+
+            rep_fl = json.loads(
+                subprocess.check_output(
+                    [sys.executable, script, flutter_ipa, "--json"],
+                    text=True,
+                    encoding="utf-8",
+                    env=env_without_pythonutf8(),
+                )
+            )
+            self.assertTrue(rep_fl["ok"])
+            self.assertEqual(rep_fl["primary_stack"], "flutter")
+            self.assertFalse(rep_fl["executable"]["fairplay_encrypted"])
+            self.assertTrue(rep_fl["any_fairplay_encrypted"])
+            self.assertEqual(rep_fl["encrypted_frameworks"], ["BizCrypto.framework"])
+            self.assertIn("flutter-https-capture", rep_fl["recommended_skills"])
+            self.assertEqual(len(rep_fl["framework_reports"]), 3)
+
+            # 3) Cross-engine IPA: UniApp + React Native Hermes (HBC v94) + encrypted Unity global-metadata.dat
+            multi_ipa = os.path.join(td, "CrossEngine.ipa")
+            plist_multi = plistlib.dumps(
+                {
+                    "CFBundleIdentifier": "com.demo.multi",
+                    "CFBundleExecutable": "CrossEngine",
+                    "CFBundleShortVersionString": "1.0.0",
+                    "MinimumOSVersion": "13.0",
+                },
+                fmt=plistlib.FMT_BINARY,
+            )
+            with zipfile.ZipFile(multi_ipa, "w") as zf:
+                zf.writestr("Payload/CrossEngine.app/Info.plist", plist_multi)
+                zf.writestr("Payload/CrossEngine.app/CrossEngine", main_bin)
+                zf.writestr("Payload/CrossEngine.app/Frameworks/DCUniBase.framework/DCUniBase", fw_flutter)
+                zf.writestr("Payload/CrossEngine.app/Pandora/apps/__UNI__1234/www/app-service.js", b"console.log(1);")
+                zf.writestr("Payload/CrossEngine.app/main.jsbundle", b"\xc6\x1f\xbc\x03\xc1\x03\x19\x1f" + struct.pack("<I", 94))
+                zf.writestr("Payload/CrossEngine.app/Data/Managed/Metadata/global-metadata.dat", b"\xde\xad\xbe\xef" + b"\x00" * 16)
+
+            rep_multi = json.loads(
+                subprocess.check_output([sys.executable, script, multi_ipa, "--json"], text=True, encoding="utf-8")
+            )
+            stack_ids = {s["id"] for s in rep_multi["tech_stacks"]}
+            self.assertIn("uniapp", stack_ids)
+            self.assertIn("react-native-hermes", stack_ids)
+            self.assertIn("unity-il2cpp", stack_ids)
+            self.assertEqual(rep_multi["engine_artifacts"]["hermes_bytecode"]["hbc_version"], 94)
+            self.assertTrue(rep_multi["engine_artifacts"]["unity_global_metadata"]["likely_encrypted"])
+            self.assertIn("il2cpp-hermes-miniapp", rep_multi["recommended_skills"])
 
     def test_07_malformed_inputs_never_throw_raw_tracebacks(self):
         apk_cli = os.path.join(REPO_ROOT, "skills", "android-dex-unpacking", "scripts", "apk_packer_detector.py")

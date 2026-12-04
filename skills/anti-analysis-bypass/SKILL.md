@@ -49,12 +49,14 @@ Work from lowest-intrusion environment fixes up to binary/syscall instrumentatio
 
 ## Step 3: iOS Jailbreak, TrollStore & Anti-Debug Checkpoints
 
+For iOS targets, run the dedicated Frida 17 iOS probe/helper (`skills/ios-macho-re/scripts/frida17_ios_anti_detect.js`, defaults to non-destructive `MODE = "probe"` and supports switching to `"bypass"` via RPC on authorized jailbroken test devices):
+
 1. **`ptrace(PT_DENY_ATTACH, 0, 0, 0)` (`request = 31`) & `syscall(26, 31, ...)`**:
    - Also check inline ARM64 `MOV X16, #26; SVC #0x80` (`SYS_ptrace` on Darwin)! Scan Mach-O `__TEXT,__text` for `01 10 00 d4` (`svc #0x80`).
 2. **`sysctl` `P_TRACED` Check**:
    - Inspects `info.kp_proc.p_flag & P_TRACED` (`0x00000800`).
-3. **DYLD Image Enumeration**:
-   - `_dyld_image_count()` + `_dyld_get_image_name(i)` scanning for `FridaGadget`, `Substrate`, `Substitute`, `ellekit`, `SSLKillSwitch`.
+3. **Filesystem, URL Scheme & DYLD Image Enumeration**:
+   - `stat` / `lstat` / `access` / `fopen`, `NSFileManager - fileExistsAtPath:`, `UIApplication - canOpenURL:` (`cydia://`, `sileo://`, `zbra://`), and `_dyld_image_count()` + `_dyld_get_image_name(i)` scanning for `FridaGadget`, `Substrate`, `Substitute`, `ellekit`, `SSLKillSwitch`.
 
 ---
 
