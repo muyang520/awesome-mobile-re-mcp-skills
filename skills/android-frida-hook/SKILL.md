@@ -38,10 +38,12 @@ Obfuscated Android apps (`a.b.c(String, byte[], int)`) routinely overload method
 Always iterate `.overloads` dynamically when exact parameter types are unconfirmed, and serialize `byte[]` safely as both Hex and printable preview:
 
 ```javascript
-function bytesToHex(javaBytes) {
+function bytesToHex(javaBytes, maxBytes = 256) {
   if (!javaBytes) return "null";
   const u8 = Java.array("byte", javaBytes);
-  return Array.from(u8, b => ((b & 0xff).toString(16).padStart(2, "0"))).join("");
+  const limit = Math.min(u8.length, maxBytes);
+  const hex = Array.from({ length: limit }, (_, i) => ((u8[i] & 0xff).toString(16).padStart(2, "0"))).join("");
+  return u8.length > limit ? `${hex}...(+${u8.length - limit}B)` : hex;
 }
 
 function hookAllOverloads(className, methodName, printStack = false) {

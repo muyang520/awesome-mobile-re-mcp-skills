@@ -12,7 +12,7 @@ Flutter apps do **not** use the host OS TLS stack (`Conscrypt` on Android / `Sec
 
 Follow this decision tree strictly instead of telling the user to "install a user CA certificate and set Wi-Fi HTTP proxy" (which always fails on standard Flutter apps).
 
-- **Bundled Frida 17 Script**: [frida17_flutter_boringssl_bypass.js](./scripts/frida17_flutter_boringssl_bypass.js)
+- **Bundled Frida 17 Script**: [frida17_flutter_boringssl_bypass.js](./scripts/frida17_flutter_boringssl_bypass.js) (resolve `./scripts/` relative to this `SKILL.md`; supports `rpc.exports.setVerifyOffset(offset)`).
 
 ---
 
@@ -74,20 +74,30 @@ function hookFlutterVerify(moduleName, verifyOffset) {
   return true;
 }
 
-// Delay hook until libflutter.so is mapped on Android
+// Delay hook until libflutter.so / Flutter.framework is mapped
 const LIB = Process.platform === "darwin" ? "Flutter" : "libflutter.so";
 if (!hookFlutterVerify(LIB, 0x0 /* replace with IDA/blutter verified offset */)) {
-  const dlopenPtr = Module.findExportByName(null, "android_dlopen_ext") || Module.findExportByName(null, "dlopen");
-  Interceptor.attach(dlopenPtr, {
-    onEnter(args) {
-      this.path = args[0].isNull() ? "" : args[0].readUtf8String();
-    },
-    onLeave() {
-      if (this.path && this.path.includes("libflutter.so")) {
-        hookFlutterVerify("libflutter.so", 0x0 /* verified offset */);
+  const libdl = Process.findModuleByName("libdl.so");
+  const libSys = Process.findModuleByName("libSystem.B.dylib");
+  const dlopenPtr =
+    (libdl && (libdl.findExportByName("android_dlopen_ext") || libdl.findExportByName("dlopen"))) ||
+    (libSys && libSys.findExportByName("dlopen"));
+  if (dlopenPtr) {
+    Interceptor.attach(dlopenPtr, {
+      onEnter(args) {
+        try {
+          this.path = args[0].isNull() ? "" : args[0].readUtf8String();
+        } catch (_e) {
+          this.path = "";
+        }
+      },
+      onLeave(retval) {
+        if (retval && !retval.isNull() && this.path && this.path.includes(LIB)) {
+          hookFlutterVerify(LIB, 0x0 /* verified offset */);
+        }
       }
-    }
-  });
+    });
+  }
 }
 ```
 

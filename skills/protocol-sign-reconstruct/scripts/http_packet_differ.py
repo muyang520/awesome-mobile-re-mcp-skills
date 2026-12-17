@@ -75,6 +75,34 @@ def classify_value(val):
     return "string_or_custom"
 
 
+def _flatten_json(obj, prefix="json", depth=0, max_depth=4):
+    flat = {}
+    if depth >= max_depth:
+        flat[prefix] = json.dumps(obj, ensure_ascii=False)
+        return flat
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            key_path = f"{prefix}.{k}" if prefix != "json" else f"json:{k}"
+            if isinstance(v, dict):
+                flat.update(_flatten_json(v, key_path, depth + 1, max_depth))
+            elif isinstance(v, list):
+                flat[key_path] = json.dumps(v, ensure_ascii=False)
+            else:
+                flat[key_path] = str(v)
+    else:
+        flat["body:json"] = json.dumps(obj, ensure_ascii=False)
+    return flat
+
+
+def _looks_like_form_urlencoded(raw_body):
+    if "=" not in raw_body:
+        return False
+    # Avoid misclassifying Base64 ciphertext payloads ending in '=' or '=='
+    if re.match(r"^[A-Za-z0-9+/_\r\n-]+={1,2}$", raw_body.strip()):
+        return False
+    return bool(re.match(r"^[^=\s&]+=[^&]*(?:&[^=\s&]+=[^&]*)*$", raw_body.strip()))
+
+
 def parse_raw_http(text, source_name="<input>"):
     lines = text.strip().splitlines()
     if not lines:
@@ -85,12 +113,18 @@ def parse_raw_http(text, source_name="<input>"):
     if len(parts) < 2 or not (parts[1].startswith("/") or parts[1].startswith("http")):
         raise TriageError("INVALID_HTTP_REQUEST_LINE", f"Malformed HTTP request line in {source_name}: {first[:60]}", exit_code=3)
 
+    method = parts[0].upper()
+    raw_target = parts[1]
+    path_only = raw_target.split("?", 1)[0]
+
     query = {}
-    if "?" in parts[1]:
-        qs = parts[1].split("?", 1)[1]
+    if "?" in raw_target:
+        qs = raw_target.split("?", 1)[1]
         query = {k: v[0] for k, v in urllib.parse.parse_qs(qs, keep_blank_values=True).items()}
 
     headers = {}
+    cookies = {}
+    content_type = ""
     body_start = len(lines)
     for idx, line in enumerate(lines[1:], start=1):
         if line.strip() == "":
@@ -98,30 +132,35 @@ def parse_raw_http(text, source_name="<input>"):
             break
         if ":" in line:
             k, v = line.split(":", 1)
-            if k.strip().lower() not in ("content-length", "host", "connection", "accept-encoding"):
-                headers[f"header:{k.strip()}"] = v.strip()
+            k_low = k.strip().lower()
+            val = v.strip()
+            if k_low == "content-type":
+                content_type = val.lower()
+            if k_low == "cookie":
+                for pair in val.split(";"):
+                    if "=" in pair:
+                        ck, cv = pair.split("=", 1)
+                        cookies[f"cookie:{ck.strip()}"] = cv.strip()
+                continue
+            if k_low not in ("content-length", "host", "connection", "accept-encoding"):
+                headers[f"header:{k_low}"] = val
 
     raw_body = "\n".join(lines[body_start:]).strip()
     body = {}
     if raw_body:
         try:
             obj = json.loads(raw_body)
-            if isinstance(obj, dict):
-                body = {
-                    f"json:{k}": json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else str(v)
-                    for k, v in obj.items()
-                }
-            else:
-                body["body:json"] = json.dumps(obj, ensure_ascii=False)
+            body = _flatten_json(obj)
         except Exception:
-            if "=" in raw_body:
+            if "application/x-www-form-urlencoded" in content_type or _looks_like_form_urlencoded(raw_body):
                 body = {f"form:{k}": v[0] for k, v in urllib.parse.parse_qs(raw_body, keep_blank_values=True).items()}
             else:
                 body["body:raw"] = raw_body
 
-    merged = {}
+    merged = {"request:method": method, "request:path": path_only}
     merged.update({f"query:{k}": v for k, v in query.items()})
     merged.update(headers)
+    merged.update(cookies)
     merged.update(body)
     return merged
 

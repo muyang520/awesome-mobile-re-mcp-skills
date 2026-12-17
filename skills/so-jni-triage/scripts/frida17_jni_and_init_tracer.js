@@ -17,6 +17,25 @@ function isSystemModule(modPath) {
   );
 }
 
+const hookedJniOnLoad = new Set();
+
+function hookJniOnLoadIfPresent(mod) {
+  if (!mod || hookedJniOnLoad.has(mod.path)) return;
+  const jniOnLoad = mod.findExportByName("JNI_OnLoad");
+  if (!jniOnLoad || jniOnLoad.isNull()) return;
+  hookedJniOnLoad.add(mod.path);
+  const offset = jniOnLoad.sub(mod.base);
+  console.log(`[JNI_OnLoad] Found ${mod.name}!${offset} (runtime=${jniOnLoad})`);
+  Interceptor.attach(jniOnLoad, {
+    onEnter() {
+      console.log(`[JNI_OnLoad:enter] ${mod.name}!${offset}`);
+    },
+    onLeave(retval) {
+      console.log(`[JNI_OnLoad:leave] ${mod.name}!${offset} => jni_ver=0x${retval.toInt32().toString(16)}`);
+    },
+  });
+}
+
 function installRegisterNativesHook() {
   const artMod = Process.findModuleByName("libart.so");
   if (!artMod) {
@@ -42,8 +61,13 @@ function installRegisterNativesHook() {
   console.log(`[+] Hooking libart.so!RegisterNatives @ ${regNativesAddr}`);
   Interceptor.attach(regNativesAddr, {
     onEnter(args) {
-      const env = Java.vm.tryGetEnv();
-      const className = env ? env.getClassName(args[1]) : "<unknown>";
+      let className = "<unknown>";
+      try {
+        const env = Java.vm.tryGetEnv();
+        if (env && args[1] && !args[1].isNull()) {
+          className = env.getClassName(args[1]) || "<unknown>";
+        }
+      } catch (_e) {}
       const methodsPtr = args[2];
       const methodCount = args[3].toInt32();
       const pSize = Process.pointerSize;
@@ -68,23 +92,35 @@ function installRegisterNativesHook() {
 }
 
 function watchDlopen() {
-  const libc = Process.getModuleByName("libc.so");
+  const libc = Process.findModuleByName("libc.so");
+  const libdl = Process.findModuleByName("libdl.so");
   const dlopenExt =
-    Process.findModuleByName("libdl.so")?.findExportByName("android_dlopen_ext") ||
-    libc.findExportByName("dlopen");
+    (libdl && (libdl.findExportByName("android_dlopen_ext") || libdl.findExportByName("dlopen"))) ||
+    (libc && libc.findExportByName("dlopen"));
 
   if (!dlopenExt) return;
   Interceptor.attach(dlopenExt, {
     onEnter(args) {
-      this.libPath = args[0].isNull() ? "" : args[0].readUtf8String();
+      if (!args[0] || args[0].isNull()) {
+        this.libPath = "";
+        return;
+      }
+      try {
+        this.libPath = args[0].readUtf8String() || "";
+      } catch (_e) {
+        this.libPath = "";
+      }
     },
-    onLeave() {
-      if (this.libPath && (!TARGET_SO_FILTER || this.libPath.includes(TARGET_SO_FILTER))) {
+    onLeave(retval) {
+      if (retval && !retval.isNull() && this.libPath && (!TARGET_SO_FILTER || this.libPath.includes(TARGET_SO_FILTER))) {
         if (!isSystemModule(this.libPath)) {
           const baseName = this.libPath.split("/").pop();
-          const mod = Process.findModuleByName(baseName);
+          const mod =
+            Process.enumerateModules().find((m) => m.path === this.libPath) ||
+            Process.findModuleByName(baseName);
           if (mod) {
             console.log(`[dlopen] Loaded ${mod.name} @ base=${mod.base} (size=0x${mod.size.toString(16)})`);
+            hookJniOnLoadIfPresent(mod);
           }
         }
       }

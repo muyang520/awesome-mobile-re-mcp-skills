@@ -28,12 +28,23 @@ const SUSPICIOUS_PATH_KEYWORDS = [
 
 const scannedModules = new Set();
 
+function safeReadUtf8(p) {
+  if (!p || p.isNull()) return "";
+  try {
+    return p.readUtf8String() || "";
+  } catch (_e) {
+    return "";
+  }
+}
+
 function isAppModule(mod) {
   if (!mod) return false;
   return (
     mod.path.startsWith("/data/app/") ||
     mod.path.startsWith("/data/data/") ||
-    mod.path.includes("/private/var/containers/")
+    mod.path.startsWith("/data/user/") ||
+    mod.path.includes("/private/var/containers/") ||
+    mod.path.includes(".app/")
   );
 }
 
@@ -88,9 +99,7 @@ function probeOpenat() {
 
   Interceptor.attach(openat, {
     onEnter(args) {
-      const pathPtr = args[1];
-      if (pathPtr.isNull()) return;
-      const p = pathPtr.readUtf8String();
+      const p = safeReadUtf8(args[1]);
       if (!p) return;
       for (let i = 0; i < SUSPICIOUS_PATH_KEYWORDS.length; i++) {
         if (p.toLowerCase().includes(SUSPICIOUS_PATH_KEYWORDS[i])) {
@@ -112,7 +121,11 @@ function probeSystemProperties() {
 
   Interceptor.attach(propGet, {
     onEnter(args) {
-      this.key = args[0].isNull() ? "" : args[0].readCString();
+      try {
+        this.key = args[0].isNull() ? "" : args[0].readCString() || "";
+      } catch (_e) {
+        this.key = "";
+      }
     },
     onLeave() {
       if (
@@ -129,19 +142,23 @@ function probeSystemProperties() {
 }
 
 function watchAppDlopenForSyscalls() {
+  const libdl = Process.findModuleByName("libdl.so");
+  const libSys = Process.findModuleByName("libSystem.B.dylib");
   const dlopenPtr =
-    Process.findModuleByName("libdl.so")?.findExportByName("android_dlopen_ext") ||
-    Process.findModuleByName("libSystem.B.dylib")?.findExportByName("dlopen");
+    (libdl && (libdl.findExportByName("android_dlopen_ext") || libdl.findExportByName("dlopen"))) ||
+    (libSys && libSys.findExportByName("dlopen"));
   if (!dlopenPtr) return;
 
   Interceptor.attach(dlopenPtr, {
     onEnter(args) {
-      this.path = args[0].isNull() ? "" : args[0].readUtf8String();
+      this.path = safeReadUtf8(args[0]);
     },
-    onLeave() {
-      if (this.path) {
+    onLeave(retval) {
+      if (retval && !retval.isNull() && this.path) {
         const name = this.path.split("/").pop();
-        const mod = Process.findModuleByName(name);
+        const mod =
+          Process.enumerateModules().find((m) => m.path === this.path) ||
+          Process.findModuleByName(name);
         if (isAppModule(mod)) {
           scanModuleInlineSyscalls(mod);
         }

@@ -24,6 +24,8 @@ const CONFIG = {
   MAX_BODY_PREVIEW: 512,
 };
 
+const stats = { httpLogged: 0, headersLogged: 0, pinningEvents: 0 };
+
 function findExport(moduleNames, symbolName) {
   for (let i = 0; i < moduleNames.length; i++) {
     const mod = Process.findModuleByName(moduleNames[i]);
@@ -35,10 +37,16 @@ function findExport(moduleNames, symbolName) {
   return null;
 }
 
+function stripPtr(p) {
+  if (!p || p.isNull()) return p;
+  return typeof p.strip === "function" ? p.strip() : p;
+}
+
 function formatCaller(returnAddress) {
   if (!returnAddress || returnAddress.isNull()) return "unknown";
-  const mod = Process.findModuleByAddress(returnAddress);
-  return mod ? `${mod.name}!${returnAddress.sub(mod.base)}` : String(returnAddress);
+  const clean = stripPtr(returnAddress);
+  const mod = Process.findModuleByAddress(clean);
+  return mod ? `${mod.name}!${clean.sub(mod.base)}` : String(clean);
 }
 
 function readNsDataPreview(nsDataObj) {
@@ -85,6 +93,7 @@ function dumpNSURLRequest(reqPtr, tag, caller) {
     const method = req.HTTPMethod() ? req.HTTPMethod().toString() : "GET";
     const headers = req.allHTTPHeaderFields() ? req.allHTTPHeaderFields().toString() : "{}";
     const body = readNsDataPreview(req.HTTPBody());
+    stats.httpLogged++;
     console.log(
       `\n[iOS-HTTP:${tag}] ${method} ${urlStr} @ ${caller}` +
         `\n  headers: ${headers}` +
@@ -93,18 +102,31 @@ function dumpNSURLRequest(reqPtr, tag, caller) {
   } catch (_e) {}
 }
 
+function logInterestingHeader(key, val, caller) {
+  const keyLow = key.toLowerCase();
+  for (let i = 0; i < CONFIG.INTERESTING_HEADERS.length; i++) {
+    if (keyLow.includes(CONFIG.INTERESTING_HEADERS[i])) {
+      stats.headersLogged++;
+      console.log(`[HeaderSet] ${key}: ${val} @ ${caller}`);
+      return;
+    }
+  }
+}
+
 function hookObjCNetworking() {
   if (!CONFIG.ENABLE_HTTP_TRACE || typeof ObjC === "undefined" || !ObjC.available) return;
 
   const NSURLSession = ObjC.classes.NSURLSession;
   if (NSURLSession) {
-    const selectors = [
+    const reqSelectors = [
       "- dataTaskWithRequest:completionHandler:",
       "- dataTaskWithRequest:",
       "- uploadTaskWithRequest:fromData:completionHandler:",
+      "- downloadTaskWithRequest:completionHandler:",
+      "- downloadTaskWithRequest:",
     ];
-    for (let i = 0; i < selectors.length; i++) {
-      const sel = selectors[i];
+    for (let i = 0; i < reqSelectors.length; i++) {
+      const sel = reqSelectors[i];
       if (NSURLSession[sel]) {
         Interceptor.attach(NSURLSession[sel].implementation, {
           onEnter(args) {
@@ -113,24 +135,61 @@ function hookObjCNetworking() {
         });
       }
     }
+
+    const urlSelectors = ["- dataTaskWithURL:completionHandler:", "- dataTaskWithURL:"];
+    for (let i = 0; i < urlSelectors.length; i++) {
+      const sel = urlSelectors[i];
+      if (NSURLSession[sel]) {
+        Interceptor.attach(NSURLSession[sel].implementation, {
+          onEnter(args) {
+            if (!args[2] || args[2].isNull()) return;
+            try {
+              const urlStr = new ObjC.Object(args[2]).absoluteString().toString();
+              if (CONFIG.HOST_FILTER && !urlStr.includes(CONFIG.HOST_FILTER)) return;
+              stats.httpLogged++;
+              console.log(`\n[iOS-HTTP:dataTaskWithURL] GET ${urlStr} @ ${formatCaller(this.returnAddress)}`);
+            } catch (_e) {}
+          },
+        });
+      }
+    }
   }
 
   const NSMutableURLRequest = ObjC.classes.NSMutableURLRequest;
-  if (NSMutableURLRequest && NSMutableURLRequest["- setValue:forHTTPHeaderField:"]) {
-    Interceptor.attach(NSMutableURLRequest["- setValue:forHTTPHeaderField:"].implementation, {
-      onEnter(args) {
-        if (args[2].isNull() || args[3].isNull()) return;
-        const val = new ObjC.Object(args[2]).toString();
-        const key = new ObjC.Object(args[3]).toString();
-        const keyLow = key.toLowerCase();
-        for (let i = 0; i < CONFIG.INTERESTING_HEADERS.length; i++) {
-          if (keyLow.includes(CONFIG.INTERESTING_HEADERS[i])) {
-            console.log(`[HeaderSet] ${key}: ${val} @ ${formatCaller(this.returnAddress)}`);
-            break;
-          }
-        }
-      },
-    });
+  if (NSMutableURLRequest) {
+    for (const hSel of ["- setValue:forHTTPHeaderField:", "- addValue:forHTTPHeaderField:"]) {
+      if (NSMutableURLRequest[hSel]) {
+        Interceptor.attach(NSMutableURLRequest[hSel].implementation, {
+          onEnter(args) {
+            if (args[2].isNull() || args[3].isNull()) return;
+            try {
+              const val = new ObjC.Object(args[2]).toString();
+              const key = new ObjC.Object(args[3]).toString();
+              logInterestingHeader(key, val, formatCaller(this.returnAddress));
+            } catch (_e) {}
+          },
+        });
+      }
+    }
+
+    if (NSMutableURLRequest["- setAllHTTPHeaderFields:"]) {
+      Interceptor.attach(NSMutableURLRequest["- setAllHTTPHeaderFields:"].implementation, {
+        onEnter(args) {
+          if (args[2].isNull()) return;
+          try {
+            const dict = new ObjC.Object(args[2]);
+            const keys = dict.allKeys();
+            const count = keys.count().valueOf();
+            const caller = formatCaller(this.returnAddress);
+            for (let i = 0; i < count; i++) {
+              const k = keys.objectAtIndex_(i).toString();
+              const v = dict.objectForKey_(k).toString();
+              logInterestingHeader(k, v, caller);
+            }
+          } catch (_e) {}
+        },
+      });
+    }
   }
 }
 
@@ -146,6 +205,7 @@ function hookNativeTlsPinning() {
       onLeave(retval) {
         const orig = retval.toInt32();
         if (orig === 0) {
+          stats.pinningEvents++;
           console.log(`[TLS] SecTrustEvaluateWithError failed @ ${this.caller} (bypass=${CONFIG.ENABLE_PINNING_BYPASS})`);
           if (CONFIG.ENABLE_PINNING_BYPASS) {
             if (this.errOutPtr && !this.errOutPtr.isNull()) {
@@ -169,16 +229,20 @@ function hookNativeTlsPinning() {
         this.caller = formatCaller(this.returnAddress);
       },
       onLeave(retval) {
-        if (CONFIG.ENABLE_PINNING_BYPASS && this.resultPtr && !this.resultPtr.isNull()) {
-          try {
-            const res = this.resultPtr.readU32();
-            if (res !== 1 && res !== 4) {
-              console.log(`[TLS] SecTrustEvaluate result=${res} -> Proceed(1) @ ${this.caller}`);
+        if (!this.resultPtr || this.resultPtr.isNull()) return;
+        try {
+          const res = this.resultPtr.readU32();
+          if (res !== 1 && res !== 4) {
+            stats.pinningEvents++;
+            console.log(
+              `[TLS] SecTrustEvaluate result=${res} @ ${this.caller} (bypass=${CONFIG.ENABLE_PINNING_BYPASS})`
+            );
+            if (CONFIG.ENABLE_PINNING_BYPASS) {
               this.resultPtr.writeU32(1); // kSecTrustResultProceed
               retval.replace(ptr(0)); // errSecSuccess
             }
-          } catch (_e) {}
-        }
+          }
+        } catch (_e) {}
       },
     });
   }
@@ -192,6 +256,7 @@ function hookNativeTlsPinning() {
       },
       onLeave(retval) {
         if (retval.toInt32() !== 0) {
+          stats.pinningEvents++;
           console.log(`[TLS] nw_tls_create_peer_trust status=${retval.toInt32()} @ ${this.caller}`);
         }
       },
@@ -208,6 +273,7 @@ function hookNativeTlsPinning() {
         },
         onLeave(retval) {
           if (retval.toInt32() === 0) {
+            stats.pinningEvents++;
             console.log(`[TLS] AFSecurityPolicy rejected ${this.domain} (bypass=${CONFIG.ENABLE_PINNING_BYPASS})`);
             if (CONFIG.ENABLE_PINNING_BYPASS) retval.replace(ptr(1));
           }
@@ -235,5 +301,8 @@ rpc.exports = {
   setConfig(patch) {
     Object.assign(CONFIG, patch || {});
     return CONFIG;
+  },
+  getStats() {
+    return stats;
   },
 };

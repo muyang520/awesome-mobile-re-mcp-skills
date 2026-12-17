@@ -1,0 +1,13 @@
+Package: com.muyang.muiosagent
+Name: mu_ios_agent
+Version: 1.3.0
+Architecture: iphoneos-arm
+Replaces: com.muyang.iosreagent
+Conflicts: com.muyang.iosreagent
+Provides: com.muyang.iosreagent
+Description: MuScrcpy 配套 iOS 越狱端轻量代理服务（支持 Rootless / Rootful / Roothide 三架构）。提供 60FPS 硬件 H.264 Wi-Fi/USB 投屏、原生多指触控（长按/拖拽/双指缩放）、键盘直打、双向剪贴板、自动横竖屏与息屏唤醒，并支持电脑端 AI (MCP) 直接看屏与操控手机。作者：沐阳（GitHub: muyang520 | B站: 和沐阳学逆向与Ai | 微信: Ays971124）
+Maintainer: 沐阳 (muyang520)
+Author: 沐阳 (muyang520)
+Homepage: https://github.com/muyang520/awesome-mobile-re-mcp-skills
+Section: Tweaks
+Depends: mobilesubstrate (>= 0.9.5000)

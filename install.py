@@ -15,6 +15,7 @@ Usage:
 """
 import argparse
 import datetime
+import glob
 import hashlib
 import json
 import os
@@ -161,6 +162,25 @@ def format_version_constraint(constraint):
     return ", ".join(parts) or "presence"
 
 
+def _find_macos_app_bundle_hint(binary_candidates):
+    if platform.system() != "Darwin":
+        return None
+    patterns = []
+    for cand in binary_candidates:
+        if cand.startswith("ida"):
+            patterns.append(f"/Applications/IDA*.app/Contents/MacOS/{cand}")
+            patterns.append(os.path.expanduser(f"~/Applications/IDA*.app/Contents/MacOS/{cand}"))
+        elif "ghidra" in cand.lower():
+            patterns.append(f"/Applications/ghidra*/{cand}")
+            patterns.append(f"/opt/homebrew/bin/{cand}")
+            patterns.append(f"/usr/local/bin/{cand}")
+    for pat in patterns:
+        for match in sorted(glob.glob(pat)):
+            if os.path.isfile(match) and os.access(match, os.X_OK):
+                return match
+    return None
+
+
 def probe_tool(binary_candidates, args=None, min_ver=None, version_constraint=None):
     exe = None
     for cand in binary_candidates:
@@ -171,7 +191,13 @@ def probe_tool(binary_candidates, args=None, min_ver=None, version_constraint=No
         exe = sys.executable
 
     if not exe:
-        return {"present": False, "ok": False, "version": None, "path": None, "detail": "Not found in PATH"}
+        hint = _find_macos_app_bundle_hint(binary_candidates)
+        detail = (
+            f"Not found in PATH (detected app binary at {hint}; add to PATH or symlink it)"
+            if hint
+            else "Not found in PATH"
+        )
+        return {"present": False, "ok": False, "version": None, "path": None, "detail": detail}
 
     if not args:
         return {
@@ -198,7 +224,8 @@ def probe_tool(binary_candidates, args=None, min_ver=None, version_constraint=No
         constraint = version_constraint
         if constraint is None and min_ver:
             constraint = {"min": min_ver, "max": None, "max_inclusive": False, "raw": f">={format_version_tuple(min_ver)}"}
-        if constraint and not check_version_constraint(ver, constraint):
+        has_bounds = bool(constraint and (constraint.get("min") is not None or constraint.get("max") is not None))
+        if has_bounds and not check_version_constraint(ver, constraint):
             return {
                 "present": True,
                 "ok": False,
@@ -467,8 +494,53 @@ def build_device_inventory():
             unknown_usb_devices.append(item)
 
     io_platform_supported = host_system == "Darwin"
-    if android_devices:
+    idevice_id_exe = shutil.which("idevice_id")
+    ios_usb_udids = []
+    if idevice_id_exe:
+        idev_res = run_capture(idevice_id_exe, ["-l"], timeout=5)
+        if idev_res["ok"] and idev_res["stdout"]:
+            ios_usb_udids = [ln.strip() for ln in idev_res["stdout"].splitlines() if ln.strip()]
+            known_ios_ids = {d["id"] for d in ios_devices}
+            for udid in ios_usb_udids:
+                if udid not in known_ios_ids:
+                    ios_devices.append(
+                        {
+                            "id": udid,
+                            "type": "usb",
+                            "name": "iOS USB Device (usbmuxd)",
+                            "classification": "ios",
+                            "confidence": "idevice_id",
+                            "frida_visible": False,
+                        }
+                    )
+
+    ios_tooling = {
+        "go_ios": {"present": bool(shutil.which("ios")), "path": shutil.which("ios")},
+        "iproxy": {"present": bool(shutil.which("iproxy")), "path": shutil.which("iproxy")},
+        "idevice_id": {"present": bool(idevice_id_exe), "path": idevice_id_exe},
+        "pymobiledevice3": {"present": bool(shutil.which("pymobiledevice3")), "path": shutil.which("pymobiledevice3")},
+        "bagbak": {"present": bool(shutil.which("bagbak")), "path": shutil.which("bagbak")},
+        "xcrun": {"present": bool(shutil.which("xcrun")), "path": shutil.which("xcrun")},
+        "lldb": {"present": bool(shutil.which("lldb")), "path": shutil.which("lldb")},
+    }
+
+    if android_devices and not ios_devices:
         hint = "Android target ready. Run --doctor for host readiness, then render config with --auto-device."
+    elif ios_devices:
+        if io_platform_supported:
+            if not ios_tooling["go_ios"]["present"]:
+                hint = (
+                    "iOS target detected. For real-device UI clicks via `mobile-mcp`, install `go-ios` (`npm i -g go-ios`), "
+                    "start `ios tunnel start --userspace` + `ios forward 8100 8100`, and run WebDriverAgent via Xcode; "
+                    "verify Frida access with `frida-ps -Uai`."
+                )
+            else:
+                hint = "iOS target detected. Verify Frida access with `frida-ps -Uai` and WDA on port 8100 for `mobile-mcp`."
+        else:
+            hint = (
+                "Frida-visible iOS target detected, but the LLDB/debugserver workflow requires macOS. "
+                "Static IPA triage still runs on this host."
+            )
     elif android_entries:
         states = {device["state"] for device in android_entries}
         if "unauthorized" in states:
@@ -477,14 +549,6 @@ def build_device_inventory():
             hint = "ADB sees an offline device. Reconnect USB, restart the ADB server, and verify the cable/driver."
         else:
             hint = f"ADB sees a device in state(s) {', '.join(sorted(states))}; no active target is ready yet."
-    elif ios_devices:
-        if io_platform_supported:
-            hint = "Frida-visible iOS target detected. Verify jailbreak/Gadget access with `frida-ps -U`."
-        else:
-            hint = (
-                "Frida-visible iOS target detected, but the LLDB/debugserver workflow requires macOS. "
-                "Static IPA triage still runs on this host."
-            )
     elif unknown_usb_devices:
         hint = "A Frida USB target was detected but could not be labeled as iOS. Inspect it with `frida-ps -U`."
     else:
@@ -510,6 +574,7 @@ def build_device_inventory():
             "adb": {"present": bool(adb_exe), "path": adb_exe},
             "frida_ls_devices": {"present": bool(frida_ls_exe), "path": frida_ls_exe},
         },
+        "ios_tooling": ios_tooling,
         "android_devices": android_devices,
         "android_adb_entries": android_entries,
         "frida_devices": frida_devices,
@@ -580,7 +645,16 @@ def print_device_inventory(report):
             f"name={device['name']} confidence={device['confidence']}"
         )
     if not report["ios_devices"]:
-        print("  [IOS] no iOS device could be identified from frida-ls-devices")
+        print("  [IOS] no iOS device could be identified from frida-ls-devices / usbmuxd")
+
+    ios_tooling = report.get("ios_tooling") or {}
+    if ios_tooling and host["ios_dynamic_supported"]:
+        ready_ios_tools = [k for k, v in ios_tooling.items() if v.get("present")]
+        missing_ios_tools = [k for k, v in ios_tooling.items() if not v.get("present")]
+        print(
+            f"  [IOS-TOOLS] present=[{', '.join(ready_ios_tools) or 'none'}] | "
+            f"missing=[{', '.join(missing_ios_tools) or 'none'}]"
+        )
 
     if report["unknown_frida_usb_devices"]:
         print(f"\nUnclassified Frida USB devices: {len(report['unknown_frida_usb_devices'])}")
@@ -667,6 +741,7 @@ def run_mcp_stdio_smoke_test(command, args, env=None, timeout=12):
             encoding="utf-8",
             errors="replace",
             env=merged_env,
+            cwd=REPO_ROOT,
         )
         try:
             payload = json.dumps(init_req) + "\n"
@@ -788,9 +863,17 @@ def run_doctor(profile="android-re", strict=False, smoke_mcp=False, smoke_server
         if not res["ok"]:
             required_failures.append(name)
 
-    parity = check_frida_device_parity(results.get("frida", {}).get("version"))
-    if parity and parity.get("status") == "mismatch":
-        required_failures.append("frida-server-parity")
+    if profile.startswith("ios-"):
+        ios_ids = detect_connected_ios_frida_devices()
+        parity = (
+            {"status": "ok", "detail": f"Frida-visible iOS target(s): {', '.join(ios_ids)}"}
+            if ios_ids
+            else {"status": "skipped", "detail": "No Frida-visible iOS USB target attached"}
+        )
+    else:
+        parity = check_frida_device_parity(results.get("frida", {}).get("version"))
+        if parity and parity.get("status") == "mismatch":
+            required_failures.append("frida-server-parity")
 
     smoke_results = {}
     if smoke_mcp:

@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <img src="./assets/architecture.jpg" width="880" alt="Awesome Mobile RE & AI Skills v2.2 Architecture" />
+  <img src="./assets/architecture.jpg" width="880" alt="Awesome Mobile RE & AI Skills v2.3 Architecture" />
 </p>
 
 ---
@@ -40,7 +40,7 @@
 3. **跨端与加密盲区**：未校验 iOS FairPlay `cryptid`、安卓 `.init_array` 字符串加密、Unity `global-metadata.dat` 魔数或 Hermes `.hbc` 字节码就直接静态反编译；
 4. **签名还原无真值对账**：AI 凭猜想生成 Python AES/HMAC 脚本，因 Hex 大小写、JSON 紧凑序列化或有符号 `byte` 细节差异，算出的结果与真实抓包完全不一致。
 
-为此，本仓库提供一套真正工程闭环的 **「9 大移动端逆向 `SKILL.md` + 5 个零依赖 Python 初筛/证据脚本 + 8 个 Frida 17 安卓/iOS 实战脚本 + `install.py --doctor` 主机诊断 + `install.py --device-info` 真机目标预检 + 50+ 定期 HTTP 巡验的逆向 MCP 链接矩阵」**。
+为此，本仓库提供一套真正工程闭环的 **「9 大移动端逆向 `SKILL.md` + 6 个零依赖 Python 初筛/证据脚本 + 8 个 Frida 17 安卓/iOS 实战脚本 + `install.py --doctor` 主机诊断 + `install.py --device-info` 真机目标预检 + 50+ 定期 HTTP 巡验的逆向 MCP 链接矩阵」**。
 
 ---
 
@@ -101,9 +101,9 @@ flowchart LR
 | **04** | **[`so-jni-triage`](./skills/so-jni-triage/SKILL.md)** | [`elf_so_triage.py`](./skills/so-jni-triage/scripts/elf_so_triage.py)<br>[`frida17_jni_and_init_tracer.js`](./skills/so-jni-triage/scripts/frida17_jni_and_init_tracer.js) | **安卓 Native SO 与 OLLVM 破局**：纯 Python 直接从 `PT_DYNAMIC` 解析被抹节表的加壳 SO（提取 `.init_array` 构造器、`JNI_OnLoad` 与 AES/SM4/SHA256/ChaCha20/TEA 常量）；2 秒打印 `RegisterNatives` 静态偏移；遇到平坦化立即引导切换 `Unidbg + trace-ui` 逆向污点追踪。 |
 | **05** | **[`ios-macho-re`](./skills/ios-macho-re/SKILL.md)** | [`macho_ipa_triage.py`](./skills/ios-macho-re/scripts/macho_ipa_triage.py)<br>[`frida17_ios_crypto_tracer.js`](./skills/ios-macho-re/scripts/frida17_ios_crypto_tracer.js)<br>[`frida17_ios_network_and_pinning.js`](./skills/ios-macho-re/scripts/frida17_ios_network_and_pinning.js)<br>[`frida17_ios_anti_detect.js`](./skills/ios-macho-re/scripts/frida17_ios_anti_detect.js)<br>[`frida17_ios_runtime_inspector.js`](./skills/ios-macho-re/scripts/frida17_ios_runtime_inspector.js) | **iOS 全技术栈自动分流与成套 Frida 17 实战脚本**：无需 macOS `otool`，跨平台解析主二进制及全部内嵌 `.framework` 的 FairPlay `cryptid`，自动识别 **OC / Swift / Flutter / UniApp / React Native (Hermes) / Unity IL2CPP / Hybrid WebView** 并路由工作流；配套 **CommonCrypto 算法自吐、NSURLSession 明文抓包与原生 TLS Pinning 辅助、越狱/反调试探针（probe/bypass 双模式）及运行时 ASLR Slide/ObjC 映射脚本**。 |
 | **06** | **[`anti-analysis-bypass`](./skills/anti-analysis-bypass/SKILL.md)** | [`frida17_anti_detect_probe.js`](./skills/anti-analysis-bypass/scripts/frida17_anti_detect_probe.js) | **反调试、反 Frida 与环境风控无损探针**：3 秒定位退前拉起的监控线程（`pthread_create` `mod!offset`）、敏感文件扫描（`/proc/self/maps`）及内联 `svc #0` / `svc #0x80` 系统调用字节码特征，客观划清软件检测与硬件 TEE Key Attestation 的真实边界。 |
-| **07** | **[`il2cpp-hermes-miniapp`](./skills/il2cpp-hermes-miniapp/SKILL.md)** | 联动 `apk_packer_detector.py` | **三大非原生跨端引擎逆向**：覆盖 **Unity IL2CPP**（`global-metadata.dat` `AF 1B B1 FA` 加密校验、`Il2CppDumper` 与 `frida-il2cpp-bridge`）、**React Native Hermes**（`.hbc` 字节码魔数识别与反编译）及小程序/UniApp 解包流。 |
-| **08** | **[`protocol-sign-reconstruct`](./skills/protocol-sign-reconstruct/SKILL.md)** | [`http_packet_differ.py`](./skills/protocol-sign-reconstruct/scripts/http_packet_differ.py) | **HTTP 接口签名差分与 1:1 真值对账还原**：自动对比多组抓包请求，按位长与熵特征分类时间戳、UUID、MD5/SHA256/AES 字段；强制用 Frida 实测向量通过 Python `assert actual == expected` 做字节级校验收尾。 |
-| **09** | **[`mobile-auto-re-orchestrator`](./skills/mobile-auto-re-orchestrator/SKILL.md)** | [`evidence_bus.py`](./skills/mobile-auto-re-orchestrator/scripts/evidence_bus.py)<br>[完整 iOS 全流程](./skills/mobile-auto-re-orchestrator/references/ios-full-flow.md) | **Android / iOS 真机 UI × 抓包 × 静态 × 动态证据闭环**：用同一 `correlation_id` 关联 APK/IPA 基线、屏幕截图、受控点击、mitmproxy 流量、ADB/Frida 或 iOS 设备/PID、JADX/IDA 定位和 Frida 真值；iOS 额外强制 FairPlay 门禁、嵌入式 Framework 复检、证书信任、NSURLSession Pinning 分流及 LLDB ASLR；文件做 SHA-256 完整性校验，缺少任一阶段或 `expected != actual` 时只报告未完成。 |
+| **07** | **[`il2cpp-hermes-miniapp`](./skills/il2cpp-hermes-miniapp/SKILL.md)** | [`engine_artifact_triage.py`](./skills/il2cpp-hermes-miniapp/scripts/engine_artifact_triage.py) | **三大非原生跨端引擎逆向**：覆盖 **Unity IL2CPP**（`global-metadata.dat` `AF 1B B1 FA` 加密校验、`Il2CppDumper` 与 `frida-il2cpp-bridge`）、**React Native Hermes**（`.hbc` 字节码魔数/函数数识别与反编译）及小程序 `.wxapkg`/UniApp 解包流。 |
+| **08** | **[`protocol-sign-reconstruct`](./skills/protocol-sign-reconstruct/SKILL.md)** | [`http_packet_differ.py`](./skills/protocol-sign-reconstruct/scripts/http_packet_differ.py) | **HTTP 接口签名差分与 1:1 真值对账还原**：自动归一化 Header 大小写、展平嵌套 JSON 与拆分 Cookie，按位长与熵特征分类时间戳、UUID、MD5/SHA256/AES 字段；抓包后支持交互确认目标字段，并强制用 Frida 实测向量通过 Python `assert actual == expected` 做字节级校验收尾。 |
+| **09** | **[`mobile-auto-re-orchestrator`](./skills/mobile-auto-re-orchestrator/SKILL.md)** | [`evidence_bus.py`](./skills/mobile-auto-re-orchestrator/scripts/evidence_bus.py)<br>[完整 iOS 全流程](./skills/mobile-auto-re-orchestrator/references/ios-full-flow.md) | **Android / iOS 真机 UI × 抓包 × 静态 × 动态证据闭环**：用同一 `correlation_id` 关联 APK/IPA 基线、屏幕截图、受控点击（`mobile-mcp`）、指定域名/动作的 mitmproxy 流量、目标字段确认门禁、ADB/Frida 或 iOS 设备/PID、JADX/IDA 定位和 Frida 真值；iOS 额外覆盖在机 IPA 解密获取、嵌入式 Framework `cryptid` 复检、证书信任、NSURLSession Pinning 分流及 LLDB ASLR；文件做 SHA-256 完整性校验，缺少任一阶段或 `expected != actual` 时只报告未完成。 |
 
 ---
 
@@ -140,7 +140,7 @@ python install.py --render-mcp --profile android-re --client codex --output ~/.c
 | **本地初筛脚本与安装器** | `Python 3.8 – 3.13`（Windows / macOS / Linux） | 100% 标准库实现，强制 UTF-8 输出（兼容中文 Windows 默认 GBK 终端），坏输入返回稳定退出码 `2`/`3` 与 `--json` 错误结构。 |
 | **Python 系 MCP（`uvx` 托管）** | `uv >= 0.4.0`（自动拉取隔离 `Python 3.12`） | 即使宿主机默认 Python 为 3.8，配置已显式锁定 `uvx --python 3.12` 与固定包版本 / 40 位 Commit SHA。 |
 | **Node 系 MCP（`npx` 托管）** | `Node.js >= 22.12`（启用 `cyberchef` 需 `>= 24.0`） | `frida-mobile-mcp@0.7.3` 要求 `>=22.12`；`cyberchef-mcp` 上游 `4.x` 锁死 Node 26，本仓已锁定兼容 LTS 的 `3.11.0`。 |
-| **伴随逆向宿主软件** | `IDA >= 8.3` · `Ghidra >= 12.1.4` · `Frida 16/17` · `mitmproxy >= 12.3.0` | `mitmproxy --emudhra` 需 `>= 12.3.0`；真机 `frida-server` 主版本号必须与宿主机对齐。 |
+| **伴随逆向宿主软件** | `IDA >= 8.3` · `Ghidra >= 12.1.4` · `Frida 16/17` · `mitmproxy >= 11.0.0` | `mitmproxy --emudhra` 需 `>= 12.3.0`；iOS 真机点击 (`mobile-mcp`) 需 `go-ios` + WebDriverAgent + 开发者模式；真机 `frida-server` 主版本号必须与宿主机对齐。 |
 
 ### 插上 Android 或 iOS 后，实际输出什么样？
 
@@ -319,8 +319,9 @@ mkdir -p ~/.claude/skills && cp -r awesome-mobile-re-mcp-skills/skills/* ~/.clau
 2. **iOS 逆向黄金 5 件套** 👉 [`configs/mcp_config.ios-re.json`](./configs/mcp_config.ios-re.json)（`ida-pro-mcp` + `GhidraMCP` + `frida-mobile-mcp` + `lldb-mcp-server` + `mitmproxy-mcp`）
 3. **重度 SO 混淆与密码学专攻 4 件套** 👉 [`configs/mcp_config.so-ollvm-crypto.json`](./configs/mcp_config.so-ollvm-crypto.json)（`ida-pro-mcp` + `r2mcp` + `frida-mobile-mcp` + `cyberchef-mcp@3.11.0`，建议按需再挂 `trace-ui`）
 4. **Android 真机自动逆向 5 件套** 👉 [`configs/mcp_config.android-auto-re.json`](./configs/mcp_config.android-auto-re.json)（另附 [VS Code 格式](./configs/vscode/mcp.android-auto-re.json) 与 [Codex TOML 格式](./configs/codex/config.android-auto-re.toml)）：`mobile-mcp` 读屏/操作 + `adb` + `frida` + `mitmproxy-mcp` + `jadx-mcp-server`
-5. **iOS 真机自动逆向 5 件套（Darwin）** 👉 [`configs/mcp_config.ios-auto-re.json`](./configs/mcp_config.ios-auto-re.json)（另附 [VS Code 格式](./configs/vscode/mcp.ios-auto-re.json) 与 [Codex TOML 格式](./configs/codex/config.ios-auto-re.toml)，完整流程见 [`ios-full-flow.md`](./skills/mobile-auto-re-orchestrator/references/ios-full-flow.md)）：`mobile-mcp` + `frida` + `mitmproxy-mcp` + `ida-pro-mcp` + `lldb-mcp`
-6. **全量锁版本参考字典（11 个服务器，仅供按需挑选）** 👉 [`configs/mcp_config.full.json`](./configs/mcp_config.full.json)
+5. **iOS 越狱逆向极简 3 件套（Roothide / Rootless / Rootful 推荐，免 WDA/Xcode/`go-ios`）** 👉 [`configs/mcp_config.ios-jb-auto-re.json`](./configs/mcp_config.ios-jb-auto-re.json)（另附 [VS Code 格式](./configs/vscode/mcp.ios-jb-auto-re.json) 与 [Codex TOML 格式](./configs/codex/config.ios-jb-auto-re.toml)，说明见 [`mcp_servers/ios_re_mcp/README.md`](./mcp_servers/ios_re_mcp/README.md) 与配套 46 KB 三架构 SpringBoard `.deb v1.3.0` [`ios_agent/README.md`](./ios_agent/README.md)，内置 `QtScrcpy` 风格**多 iPhone + 多 Android 可视化群控中心** [`mobile_scrcpy_gui.py`](./mcp_servers/ios_re_mcp/mobile_scrcpy_gui.py)、零 `iproxy` 原生 `usbmuxd` + **Win/Linux/macOS 原生 C11+SDL2+FFmpeg** / macOS 原生 60 FPS 投屏直控 [`ios_scrcpy.py`](./mcp_servers/ios_re_mcp/ios_scrcpy.py) / [`ios_scrcpy_native`](./mcp_servers/ios_re_mcp/ios_scrcpy_native/README.md) 与浏览器备用 [`live_viewer.py`](./mcp_servers/ios_re_mcp/live_viewer.py)）：内置纯标准库 `ios-re-mcp`（11 工具集成 `arm64e` PAC 安全逆向读屏 / `ios-re-agent` + 多驱动热插拔点击 + 零 `iproxy` 直连 + Mac 原生 Vision OCR + 有界 `mitmproxy` + `ios_act_and_capture` 候选字段差分 + Frida 16/17 探针 + 证据总线）+ `ida-pro-mcp` + `lldb-mcp`
+6. **iOS 真机自动逆向 5 件套（Darwin / 非越狱通用 WDA）** 👉 [`configs/mcp_config.ios-auto-re.json`](./configs/mcp_config.ios-auto-re.json)（另附 [VS Code 格式](./configs/vscode/mcp.ios-auto-re.json) 与 [Codex TOML 格式](./configs/codex/config.ios-auto-re.toml)，完整流程见 [`ios-full-flow.md`](./skills/mobile-auto-re-orchestrator/references/ios-full-flow.md)）：`mobile-mcp` + `frida` + `mitmproxy-mcp` + `ida-pro-mcp` + `lldb-mcp`
+7. **全量锁版本参考字典（11 个服务器，仅供按需挑选）** 👉 [`configs/mcp_config.full.json`](./configs/mcp_config.full.json)
 
 ---
 

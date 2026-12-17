@@ -4,14 +4,15 @@
 
 | Version | Supported | Python Compatibility | Frida Compatibility |
 | :--- | :---: | :--- | :--- |
-| **2.2.x** | Yes | Python `3.8` – `3.13` (Windows / macOS / Linux) | Frida `16.x` & `17.x` |
+| **2.3.x** | Yes | Python `3.8` – `3.13` (Windows / macOS / Linux) | Frida `16.x` & `17.x` |
+| **2.2.x** | Superseded by `2.3.0` | Python `3.8` – `3.13` (Windows / macOS / Linux) | Frida `16.x` & `17.x` |
 | **2.1.x** | Superseded by `2.2.0` | Python `3.8` – `3.13` (Windows / macOS / Linux) | Frida `16.x` & `17.x` |
 | **2.0.x** | Superseded by `2.1.0` | Python `3.8+` | Frida `16.x` & `17.x` |
 | **< 2.0** | No | — | — |
 
 ## Reporting a Vulnerability in Bundled Scripts
 
-All Python triage parsers (`apk_packer_detector.py`, `elf_so_triage.py`, `macho_ipa_triage.py`, `http_packet_differ.py`) are designed to safely inspect untrusted binary headers **statically without executing target code** and without extracting archives to disk (protecting against Zip-Slip path traversal).
+All Python triage parsers (`apk_packer_detector.py`, `elf_so_triage.py`, `macho_ipa_triage.py`, `engine_artifact_triage.py`, `http_packet_differ.py`) are designed to safely inspect untrusted binary headers **statically without executing target code** and without extracting archives to disk (protecting against Zip-Slip path traversal).
 
 If you discover a security flaw in any bundled script (such as denial-of-service via crafted ELF/Mach-O/ZIP headers, command injection in `install.py`, or unsafe MCP configuration defaults):
 

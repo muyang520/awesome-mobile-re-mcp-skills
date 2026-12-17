@@ -14,10 +14,10 @@ Never waste tokens searching business logic inside a packed APK before identifyi
 
 ## Step 1: Run Automated Packer & Signature Triage (0.2 Seconds)
 
-Always run the bundled zero-dependency scanner first before opening JADX or IDA:
+Always run the bundled zero-dependency scanner first before opening JADX or IDA (resolve `./scripts/` relative to this `SKILL.md`):
 
 ```bash
-python skills/android-dex-unpacking/scripts/apk_packer_detector.py target.apk --json
+python <skill_dir>/scripts/apk_packer_detector.py target.apk --json
 ```
 Helper script: [apk_packer_detector.py](./scripts/apk_packer_detector.py)
 

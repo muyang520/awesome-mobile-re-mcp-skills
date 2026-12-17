@@ -55,7 +55,10 @@ CPU_TYPES = {
 LC_SEGMENT = 0x01
 LC_SEGMENT_64 = 0x19
 LC_LOAD_DYLIB = 0x0C
+LC_CODE_SIGNATURE = 0x1D
 LC_LOAD_WEAK_DYLIB = 0x80000018
+LC_REEXPORT_DYLIB = 0x8000001F
+LC_LOAD_UPWARD_DYLIB = 0x80000023
 LC_ENCRYPTION_INFO = 0x21
 LC_ENCRYPTION_INFO_64 = 0x2C
 
@@ -125,6 +128,7 @@ def parse_macho_bytes(buf, label="binary"):
     dylibs = []
     sections = []
     has_restrict = False
+    has_code_signature = False
 
     pos = hdr_size
     end_cmds = min(len(buf), hdr_size + sizeofcmds)
@@ -137,7 +141,9 @@ def parse_macho_bytes(buf, label="binary"):
 
         if cmd in (LC_ENCRYPTION_INFO, LC_ENCRYPTION_INFO_64) and cmdsize >= 20:
             _, _, cryptoff, cryptsize, cryptid = struct.unpack_from(f"{endian}IIIII", buf, pos)
-        elif cmd in (LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB) and cmdsize >= 12:
+        elif cmd == LC_CODE_SIGNATURE:
+            has_code_signature = True
+        elif cmd in (LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB, LC_LOAD_UPWARD_DYLIB) and cmdsize >= 12:
             str_off = struct.unpack_from(f"{endian}I", buf, pos + 8)[0]
             if str_off < cmdsize:
                 raw = buf[pos + str_off : pos + cmdsize].split(b"\x00", 1)[0]
@@ -184,6 +190,7 @@ def parse_macho_bytes(buf, label="binary"):
         "has_objc_metadata": has_objc,
         "has_swift_metadata": has_swift,
         "has_restrict_segment": has_restrict,
+        "has_code_signature": has_code_signature,
         "linked_dylibs": dylibs,
     }
 
@@ -352,17 +359,21 @@ def _classify_tech_stack(main_macho, names=None, zf=None, app_dir=None, embedded
     rn_metro_ev = []
     if "hermes.framework" in fw_lower:
         rn_hermes_ev.append(f"Frameworks/{fw_lower['hermes.framework']}")
-    jsbundle_entries = [n for n in names if n.lower().endswith(".jsbundle")]
+    jsbundle_entries = [n for n in names if n.lower().endswith((".jsbundle", "index.ios.bundle"))]
     if jsbundle_entries and zf is not None:
-        bundle_path = jsbundle_entries[0]
-        rel_bundle = bundle_path[len(app_prefix) :] if app_prefix and bundle_path.startswith(app_prefix) else bundle_path
-        hdr = zf.read(bundle_path)[:16]
-        if hdr.startswith(HERMES_HBC_MAGIC) and len(hdr) >= 12:
-            hbc_ver = struct.unpack_from("<I", hdr, 8)[0]
-            rn_hermes_ev.append(f"{rel_bundle} (Hermes HBC v{hbc_ver})")
-            engine_artifacts["hermes_bytecode"] = {"entry": bundle_path, "hbc_version": hbc_ver}
-        else:
-            rn_metro_ev.append(rel_bundle)
+        selected_rel = None
+        for bundle_path in jsbundle_entries:
+            rel_bundle = bundle_path[len(app_prefix) :] if app_prefix and bundle_path.startswith(app_prefix) else bundle_path
+            hdr = zf.read(bundle_path)[:16]
+            if hdr.startswith(HERMES_HBC_MAGIC) and len(hdr) >= 12:
+                hbc_ver = struct.unpack_from("<I", hdr, 8)[0]
+                rn_hermes_ev.append(f"{rel_bundle} (Hermes HBC v{hbc_ver})")
+                engine_artifacts["hermes_bytecode"] = {"entry": bundle_path, "hbc_version": hbc_ver}
+                break
+            if selected_rel is None:
+                selected_rel = rel_bundle
+        if not rn_hermes_ev and selected_rel:
+            rn_metro_ev.append(selected_rel)
     if "react.framework" in fw_lower or "react-core" in dylibs_lower:
         (rn_hermes_ev if rn_hermes_ev else rn_metro_ev).append("React.framework")
     if rn_hermes_ev:
@@ -483,6 +494,56 @@ def _build_workflow_routing(primary_stack, detected_stacks, any_encrypted, encry
     return ordered_skills, hints
 
 
+def _extract_ipa_capture_hints(info, names, app_dir, primary_stack):
+    url_schemes = []
+    for entry in info.get("CFBundleURLTypes") or []:
+        if isinstance(entry, dict):
+            for scheme in entry.get("CFBundleURLSchemes") or []:
+                if isinstance(scheme, str) and scheme.strip():
+                    url_schemes.append(scheme.strip())
+
+    ats = info.get("NSAppTransportSecurity")
+    ats_allows_arbitrary = False
+    ats_domains = []
+    if isinstance(ats, dict):
+        ats_allows_arbitrary = bool(ats.get("NSAllowsArbitraryLoads"))
+        exc_domains = ats.get("NSExceptionDomains")
+        if isinstance(exc_domains, dict):
+            ats_domains = sorted(str(k) for k in exc_domains.keys())
+
+    queried_schemes = [
+        str(s) for s in (info.get("LSApplicationQueriesSchemes") or []) if isinstance(s, str)
+    ][:30]
+
+    plugin_prefix = f"{app_dir}/PlugIns/"
+    extensions = sorted(
+        {
+            n[len(plugin_prefix) :].split("/", 1)[0]
+            for n in names
+            if n.startswith(plugin_prefix) and ".appex/" in n[len(plugin_prefix) :]
+        }
+    )
+
+    transport_mode = "flutter_tun_boringssl" if primary_stack == "flutter" else "ios_wifi_proxy_or_nsurlsession_hook"
+    pinning_script = (
+        "skills/flutter-https-capture/scripts/frida17_flutter_boringssl_bypass.js"
+        if primary_stack == "flutter"
+        else "skills/ios-macho-re/scripts/frida17_ios_network_and_pinning.js"
+    )
+    suggested_filter = " | ".join(f"~d {d}" for d in ats_domains[:5]) if ats_domains else None
+
+    return {
+        "url_schemes": sorted(set(url_schemes)),
+        "queried_schemes": queried_schemes,
+        "ats_allows_arbitrary_loads": ats_allows_arbitrary,
+        "ats_exception_domains": ats_domains,
+        "app_extensions": extensions,
+        "recommended_transport": transport_mode,
+        "recommended_pinning_script": pinning_script,
+        "suggested_mitm_filter": suggested_filter,
+    }
+
+
 def inspect_target(path):
     if not os.path.isfile(path):
         raise TriageError("FILE_NOT_FOUND", f"Target file not found: {path}", exit_code=2)
@@ -514,6 +575,7 @@ def inspect_target(path):
                 recommended_skills, workflow_hints = _build_workflow_routing(
                     primary_stack, tech_stacks, any_encrypted, encrypted_frameworks, engine_artifacts
                 )
+                capture_hints = _extract_ipa_capture_hints(info, names, app_dir, primary_stack)
 
                 return {
                     "ok": True,
@@ -530,6 +592,7 @@ def inspect_target(path):
                     "executable": main_macho,
                     "embedded_frameworks": frameworks,
                     "framework_reports": framework_reports,
+                    "capture_hints": capture_hints,
                     "recommended_skills": recommended_skills,
                     "workflow_hints": workflow_hints,
                 }
@@ -593,6 +656,13 @@ def main():
         print(f"Frameworks ({len(rep['embedded_frameworks'])})  : {', '.join(rep['embedded_frameworks']) or 'None'}")
         if rep["encrypted_frameworks"]:
             print(f"Encrypted FWs   : {', '.join(rep['encrypted_frameworks'])} (cryptid=1!)")
+        hints = rep.get("capture_hints") or {}
+        if hints.get("ats_exception_domains"):
+            print(f"ATS Domains     : {', '.join(hints['ats_exception_domains'])}")
+        if hints.get("url_schemes"):
+            print(f"URL Schemes     : {', '.join(hints['url_schemes'])}")
+        if hints.get("app_extensions"):
+            print(f"App Extensions  : {', '.join(hints['app_extensions'])}")
     print(f"Primary Stack   : {rep['primary_stack']}")
     print(f"Detected Stacks : {', '.join(s['name'] for s in rep['tech_stacks'])}")
     print(f"Architecture    : {exe.get('arch')} (Universal Fat: {bool(exe.get('fat_universal'))})")

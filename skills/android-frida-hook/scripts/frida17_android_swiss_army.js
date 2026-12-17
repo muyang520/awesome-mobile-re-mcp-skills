@@ -10,6 +10,7 @@
 
 // Optional declarative targets executed automatically on load:
 const AUTO_BYPASS_PROXY_AND_VPN = true;
+const MAX_PREVIEW_BYTES = 256;
 const AUTO_HOOK_TARGETS = [
   // Example: { className: "okhttp3.CertificatePinner", methodName: "check", printStack: false }
 ];
@@ -17,11 +18,13 @@ const AUTO_HOOK_TARGETS = [
 function bytesToHex(javaByteArray) {
   if (!javaByteArray) return "null";
   const u8 = Java.array("byte", javaByteArray);
+  const limit = Math.min(u8.length, MAX_PREVIEW_BYTES);
   const hex = [];
-  for (let i = 0; i < u8.length; i++) {
+  for (let i = 0; i < limit; i++) {
     hex.push(((u8[i] & 0xff) >>> 0).toString(16).padStart(2, "0"));
   }
-  return hex.join("");
+  const suffix = u8.length > limit ? `...(+${u8.length - limit}B)` : "";
+  return hex.join("") + suffix;
 }
 
 function findClassWithFallback(className, callback) {
@@ -36,10 +39,19 @@ function findClassWithFallback(className, callback) {
           if (found) return;
           try {
             if (loader.findClass(className)) {
-              Java.classFactory.loader = loader;
-              console.log(`[+] Switched active ClassLoader for ${className}: ${loader}`);
+              console.log(`[+] Found ${className} in secondary ClassLoader: ${loader}`);
               found = true;
-              callback(Java.use(className));
+              if (Java.ClassFactory && typeof Java.ClassFactory.get === "function") {
+                callback(Java.ClassFactory.get(loader).use(className));
+              } else {
+                const prev = Java.classFactory.loader;
+                Java.classFactory.loader = loader;
+                try {
+                  callback(Java.use(className));
+                } finally {
+                  Java.classFactory.loader = prev;
+                }
+              }
             }
           } catch (_e) {}
         },
@@ -124,7 +136,10 @@ function runStartupRecon() {
   Java.perform(() => {
     const ActivityThread = Java.use("android.app.ActivityThread");
     const BuildVersion = Java.use("android.os.Build$VERSION");
-    const pkg = ActivityThread.currentPackageName();
+    let pkg = "<spawning>";
+    try {
+      pkg = ActivityThread.currentPackageName() || "<spawning>";
+    } catch (_e) {}
     const appLibs = Process.enumerateModules()
       .filter((m) => m.path.startsWith("/data/"))
       .map((m) => m.name);

@@ -11,12 +11,14 @@ When an authorized test app immediately exits (`Process terminated`) upon Frida 
 
 ---
 
+> **Script Path Rule**: Resolve `./scripts/frida17_anti_detect_probe.js` relative to this `SKILL.md` (or `skills/anti-analysis-bypass/scripts/...` from the repository root).
+
 ## Step 1: Run the Non-Destructive Diagnostic Probe (3 Seconds)
 
 Before writing any bypass, run the bundled Frida 17 diagnostic probe in spawn mode to see **which module, thread, file path, or property** triggers right before termination:
 
 ```bash
-frida -U -f com.target.app -l skills/anti-analysis-bypass/scripts/frida17_anti_detect_probe.js
+frida -U -f com.target.app -l <skill_dir>/scripts/frida17_anti_detect_probe.js
 ```
 Helper script: [frida17_anti_detect_probe.js](./scripts/frida17_anti_detect_probe.js)
 
@@ -49,7 +51,7 @@ Work from lowest-intrusion environment fixes up to binary/syscall instrumentatio
 
 ## Step 3: iOS Jailbreak, TrollStore & Anti-Debug Checkpoints
 
-For iOS targets, run the dedicated Frida 17 iOS probe/helper (`skills/ios-macho-re/scripts/frida17_ios_anti_detect.js`, defaults to non-destructive `MODE = "probe"` and supports switching to `"bypass"` via RPC on authorized jailbroken test devices):
+For iOS targets, run the dedicated Frida 17 iOS probe/helper ([frida17_ios_anti_detect.js](../ios-macho-re/scripts/frida17_ios_anti_detect.js), defaults to non-destructive `MODE = "probe"` and supports switching to `"bypass"` via RPC on authorized jailbroken test devices):
 
 1. **`ptrace(PT_DENY_ATTACH, 0, 0, 0)` (`request = 31`) & `syscall(26, 31, ...)`**:
    - Also check inline ARM64 `MOV X16, #26; SVC #0x80` (`SYS_ptrace` on Darwin)! Scan Mach-O `__TEXT,__text` for `01 10 00 d4` (`svc #0x80`).

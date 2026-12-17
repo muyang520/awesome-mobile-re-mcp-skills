@@ -28,13 +28,14 @@ def _configure_utf8_stdio():
 
 EM_MACHINES = {3: "x86", 40: "ARM32", 62: "x86_64", 183: "ARM64 (AArch64)"}
 PT_LOAD, PT_DYNAMIC = 1, 2
-DT_NULL, DT_NEEDED, DT_STRTAB, DT_SYMTAB = 0, 1, 5, 6
-DT_INIT, DT_INIT_ARRAY, DT_INIT_ARRAYSZ = 12, 25, 27
+DT_NULL, DT_NEEDED, DT_HASH, DT_STRTAB, DT_SYMTAB = 0, 1, 4, 5, 6
+DT_SYMENT, DT_INIT, DT_INIT_ARRAY, DT_INIT_ARRAYSZ = 11, 12, 25, 27
 
 CRYPTO_SIGNATURES = {
     "AES Forward S-Box": bytes.fromhex("637c777bf26b6fc53001672bfed7ab76"),
     "AES Inverse S-Box": bytes.fromhex("52096ad53036a538bf40a39e81f3d7fb"),
     "SM4 S-Box": bytes.fromhex("d690e9fecce13db716b614c228fb2c05"),
+    "SM3 Initial IV (LE)": bytes.fromhex("6f168073b9b21449d742241700068ada"),
     "SHA-256 Initial IV (LE)": bytes.fromhex("67e6096a85ae67bb72f36e3c3af54fa5"),
     "MD5 Initial IV (LE)": bytes.fromhex("0123456789abcdeffedcba9876543210"),
     "ChaCha20 / Salsa20 Constant": b"expand 32-byte k",
@@ -52,9 +53,16 @@ class TriageError(Exception):
 
 
 def vaddr_to_offset(vaddr, load_segments):
-    for p_vaddr, p_memsz, p_offset, p_filesz in load_segments:
+    for p_vaddr, _p_memsz, p_offset, p_filesz, _p_flags in load_segments:
         if p_vaddr <= vaddr < p_vaddr + p_filesz:
             return p_offset + (vaddr - p_vaddr)
+    return None
+
+
+def offset_to_vaddr(offset, load_segments):
+    for p_vaddr, _p_memsz, p_offset, p_filesz, _p_flags in load_segments:
+        if p_offset <= offset < p_offset + p_filesz:
+            return p_vaddr + (offset - p_offset)
     return None
 
 
@@ -129,7 +137,7 @@ def inspect_elf(path):
             except struct.error:
                 break
             if p_type == PT_LOAD:
-                load_segments.append((p_vaddr, p_memsz, p_offset, p_filesz))
+                load_segments.append((p_vaddr, p_memsz, p_offset, p_filesz, p_flags))
                 if (p_flags & 0x1) and (p_flags & 0x2):
                     rwx_segments += 1
             elif p_type == PT_DYNAMIC:
@@ -140,8 +148,9 @@ def inspect_elf(path):
 
     needed_libs = []
     needed_str_offsets = []
-    strtab_vaddr = init_vaddr = init_array_vaddr = None
+    strtab_vaddr = symtab_vaddr = hash_vaddr = init_vaddr = init_array_vaddr = None
     init_array_sz = 0
+    syment_size = 24 if is64 else 16
     ptr_size = 8 if is64 else 4
 
     if dyn_offset is not None and 0 <= dyn_offset < len(data):
@@ -156,8 +165,14 @@ def inspect_elf(path):
                 break
             elif d_tag == DT_NEEDED:
                 needed_str_offsets.append(d_val)
+            elif d_tag == DT_HASH:
+                hash_vaddr = d_val
             elif d_tag == DT_STRTAB:
                 strtab_vaddr = d_val
+            elif d_tag == DT_SYMTAB:
+                symtab_vaddr = d_val
+            elif d_tag == DT_SYMENT and d_val >= syment_size:
+                syment_size = d_val
             elif d_tag == DT_INIT:
                 init_vaddr = d_val
             elif d_tag == DT_INIT_ARRAY:
@@ -183,6 +198,7 @@ def inspect_elf(path):
                     init_constructors.append(hex(fn))
 
     jni_exports = []
+    seen_export_names = set()
     has_jni_onload = False
     expected_sh_size = 64 if is64 else 40
     if e_shnum > 0 and e_shentsize >= expected_sh_size and e_shoff + e_shnum * e_shentsize <= len(data):
@@ -204,17 +220,65 @@ def inspect_elf(path):
                             name = read_cstring(data, str_sh_offset + st_name)
                             if name == "JNI_OnLoad":
                                 has_jni_onload = True
+                                if name not in seen_export_names:
+                                    seen_export_names.add(name)
+                                    jni_exports.append({"name": name, "vaddr": hex(st_value)})
+                            elif name.startswith("Java_") and name not in seen_export_names:
+                                seen_export_names.add(name)
                                 jni_exports.append({"name": name, "vaddr": hex(st_value)})
-                            elif name.startswith("Java_"):
-                                jni_exports.append({"name": name, "vaddr": hex(st_value)})
+    elif symtab_vaddr is not None and strtab_off is not None and hash_vaddr is not None:
+        # Stripped section-header fallback via PT_DYNAMIC DT_SYMTAB + DT_HASH nchain
+        sym_off = vaddr_to_offset(symtab_vaddr, load_segments)
+        hash_off = vaddr_to_offset(hash_vaddr, load_segments)
+        if sym_off is not None and hash_off is not None and hash_off + 8 <= len(data):
+            _nbucket, nchain = struct.unpack_from(f"{endian}II", data, hash_off)
+            for s_idx in range(min(nchain, 20000)):
+                s_pos = sym_off + s_idx * syment_size
+                if s_pos + (24 if is64 else 16) > len(data):
+                    break
+                if is64:
+                    st_name, _st_info, _, st_shndx, st_value, _ = struct.unpack_from(f"{endian}IBBHQQ", data, s_pos)
+                else:
+                    st_name, st_value, _, _st_info, _, st_shndx = struct.unpack_from(f"{endian}IIIBBH", data, s_pos)
+                if st_shndx != 0 and st_value != 0:
+                    name = read_cstring(data, strtab_off + st_name)
+                    if name == "JNI_OnLoad":
+                        has_jni_onload = True
+                        if name not in seen_export_names:
+                            seen_export_names.add(name)
+                            jni_exports.append({"name": name, "vaddr": hex(st_value)})
+                    elif name.startswith("Java_") and name not in seen_export_names:
+                        seen_export_names.add(name)
+                        jni_exports.append({"name": name, "vaddr": hex(st_value)})
     elif b"JNI_OnLoad\x00" in data:
         has_jni_onload = True
 
+    inline_svc0_count = 0
+    if e_machine == 183 and ei_data == 1:
+        svc_bytes = b"\x01\x00\x00\xd4"
+        for _pv, _pm, p_offset, p_filesz, p_flags in load_segments:
+            if (p_flags & 0x1) and p_filesz > 0 and p_offset + p_filesz <= len(data):
+                seg = data[p_offset : p_offset + p_filesz]
+                pos = 0
+                while True:
+                    idx = seg.find(svc_bytes, pos)
+                    if idx == -1:
+                        break
+                    if idx % 4 == 0:
+                        inline_svc0_count += 1
+                    pos = idx + 4
+
     crypto_hits = {}
+    crypto_details = {}
     for label, pattern in CRYPTO_SIGNATURES.items():
         idx = data.find(pattern)
         if idx != -1:
+            vaddr = offset_to_vaddr(idx, load_segments)
             crypto_hits[label] = hex(idx)
+            crypto_details[label] = {
+                "file_offset": hex(idx),
+                "vaddr": hex(vaddr) if vaddr is not None else None,
+            }
 
     return {
         "ok": True,
@@ -227,7 +291,9 @@ def inspect_elf(path):
         "init_constructors": init_constructors[:16],
         "has_jni_onload": has_jni_onload,
         "jni_exports": jni_exports[:50],
+        "inline_svc0_count": inline_svc0_count,
         "crypto_constants": crypto_hits,
+        "crypto_constant_details": crypto_details,
         "packer_or_obfuscation_anomalies": anomalies,
     }
 
@@ -255,8 +321,13 @@ def main():
     print(f"=== ELF SO Triage: {os.path.basename(rep['file'])} ({rep['arch']}, {rep['size_kb']} KB) ===")
     print(f"DT_NEEDED       : {', '.join(rep['needed_libraries']) or 'None'}")
     print(f".init_array Ctrs: {rep['init_constructor_count']} {rep['init_constructors'][:5]}")
-    print(f"JNI_OnLoad      : {rep['has_jni_onload']} | Static Java_* Exports: {len(rep['jni_exports'])}")
-    print(f"Crypto Constants: {', '.join(f'{k}@{v}' for k, v in rep['crypto_constants'].items()) or 'None matched'}")
+    print(f"JNI_OnLoad      : {rep['has_jni_onload']} | JNI Exports: {len(rep['jni_exports'])}")
+    if rep["inline_svc0_count"]:
+        print(f"Inline ARM64 svc: {rep['inline_svc0_count']} `svc #0` site(s) in executable segments")
+    crypto_text = ", ".join(
+        f"{k}@off:{d['file_offset']}(va:{d['vaddr'] or '?'})" for k, d in rep["crypto_constant_details"].items()
+    )
+    print(f"Crypto Constants: {crypto_text or 'None matched'}")
     if rep["packer_or_obfuscation_anomalies"]:
         print("Anomalies       :")
         for a in rep["packer_or_obfuscation_anomalies"]:

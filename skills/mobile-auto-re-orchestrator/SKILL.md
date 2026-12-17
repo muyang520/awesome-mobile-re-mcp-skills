@@ -30,8 +30,11 @@ the iOS reference is the authoritative iOS procedure.
 4. One meaningful UI action produces one evidence event. Capture before and after screenshots when the transition matters.
 5. Never send whole APKs, whole logcats, whole captures, or multi-GB traces to the model. Freeze a small window around the correlation.
 6. Do not declare a signature, token, encryption routine, or protocol field reconstructed unless `expected == actual` in the recorded verification event.
-7. If the evidence bus reports incomplete, stop and report the missing stage. Do not fill gaps with plausible guesses.
-8. Re-authentication and consent gates stay with the human. An agent may prepare the action, but must not silently impersonate the user.
+7. If the user has **not** specified an analysis strategy for obfuscated native code (OLLVM CFF/MBA, runtime string encryption, or custom VMP bytecode), **prioritize `Unicorn` emulation and `Frida` dynamic tracing (`Interceptor` / `Stalker`) first** to capture live inputs, outputs, RNG/time sources, and hot sub-functions before doing heavy static de-obfuscation.
+8. If the evidence bus reports incomplete, stop and report the missing stage. Do not fill gaps with plausible guesses.
+9. Re-authentication and consent gates stay with the human. An agent may prepare the action, but must not silently impersonate the user.
+
+> **Script Path Rule**: Resolve `./scripts/evidence_bus.py` relative to this `SKILL.md` (or `skills/mobile-auto-re-orchestrator/scripts/evidence_bus.py` from the repository root).
 
 ## Platform Boundary
 
@@ -110,11 +113,15 @@ Collect without attaching to the app:
 - Host OS, `python install.py --device-info --json`, device serial, transport, OS version, and root/jailbreak status.
 - Written authorization, permitted accounts, allowed domains, and data classes that must not be copied.
 
-Android intake may use package metadata and the APK signer. iOS intake must run
-`python skills/ios-macho-re/scripts/macho_ipa_triage.py Target.ipa --json`; `cryptid=1` blocks static
-decompilation. The helper scans the main executable only, so recheck each relevant embedded framework executable
-separately after decryption. Append the result as `artifact`. If no authorized target is visible, stop with the
-device inventory instead of inventing a device, bundle ID, or process.
+Android intake may use package metadata and the APK signer (`apk_packer_detector.py`). iOS intake must run
+`python <ios-macho-re-dir>/scripts/macho_ipa_triage.py Target.ipa --json`; `cryptid=1` blocks static
+decompilation. The helper scans **both** the main executable and every embedded `Frameworks/*.framework` binary
+(and extracts `capture_hints` for domain filtering). If the target is currently on an iPhone with `cryptid=1`
+(or if the user did **NOT** supply a decrypted `.ipa` path), **default to dumping it automatically via Frida**
+using `skills/ios-macho-re/scripts/frida_dump_ipa.py --bundle-id <bundle_id> -o Target.ipa --json` (zero-SSH,
+Roothide/Rootless/Rootful safe; see `./references/ios-full-flow.md` Step 0.5) and re-verify
+`any_fairplay_encrypted == false` before opening IDA/Ghidra. Append the result as `artifact`. If no authorized target
+is visible, stop with the device inventory instead of inventing a device, bundle ID, or process.
 
 ## Phase 1: Screen and Process Baseline
 
@@ -162,6 +169,13 @@ Export a bounded request/response set, not the entire proxy history. Append `tra
 - method, host, path, status, timestamp, request/response hashes;
 - changing headers/body fields;
 - start/end capture times and filter expression.
+
+### Phase 3.5: Target Field Confirmation Gate
+
+Run `http_packet_differ.py` on the captured A/B/C requests to list all dynamic headers, cookies, query keys, and JSON fields:
+
+- **If the user already named the target field(s)** (e.g., `X-Sign`, `body.payload`): lock onto those exact fields and proceed to Phase 4.
+- **If the user has NOT specified which field to reverse engineer**: present the candidate fields from `http_packet_differ.py` (with method, path, length, and encoding classification) and **ask the user to confirm which endpoint and field(s) to target** before heavy IDA/Frida analysis.
 
 If transport is TLS-pinned or Flutter BoringSSL, pivot to `flutter-https-capture`; if it is native, pivot to
 `anti-analysis-bypass` or `so-jni-triage`. On iOS, the human must explicitly enable the mitmproxy CA under

@@ -45,7 +45,7 @@
     "mitmproxy": {
       "binaries": ["mitmdump"],
       "version_args": ["--version"],
-      "version": ">=12.3.0"
+      "version": ">=11.0.0"
     },
     "radare2": {
       "binaries": ["r2", "radare2"],
@@ -81,6 +81,10 @@
     "ios-auto-re": {
       "platforms": ["Darwin"],
       "tools": ["xcrun"]
+    },
+    "ios-jb-auto-re": {
+      "platforms": ["Darwin"],
+      "tools": ["xcrun"]
     }
   },
   "profiles": {
@@ -109,6 +113,11 @@
       "mobile-mcp",
       "frida",
       "mitmproxy-mcp",
+      "ida-pro-mcp",
+      "lldb-mcp"
+    ],
+    "ios-jb-auto-re": [
+      "ios-re-mcp",
       "ida-pro-mcp",
       "lldb-mcp"
     ],
@@ -327,8 +336,25 @@
       ],
       "requires": {
         "uv": ">=0.4.0",
-        "mitmproxy": ">=12.3.0",
+        "mitmproxy": ">=11.0.0",
         "python_managed": ">=3.12,<3.14"
+      }
+    },
+    "ios-re-mcp": {
+      "source": "local",
+      "package": "ios-re-mcp",
+      "version": "1.0.0",
+      "repository": "https://github.com/muyang520/awesome-mobile-re-mcp-skills",
+      "transport": "stdio",
+      "command": "python3",
+      "args": [
+        "mcp_servers/ios_re_mcp/server.py"
+      ],
+      "device_env_key": "FRIDA_DEVICE_ID",
+      "requires": {
+        "python": ">=3.8.0",
+        "frida": ">=16.0.0",
+        "mitmproxy": ">=11.0.0"
       }
     },
     "cyberchef": {

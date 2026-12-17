@@ -8,7 +8,14 @@ description: >-
 
 # Cross-Platform Mobile Engine Reverse Engineering SOP (IL2CPP · Hermes · MiniApp)
 
-Modern mobile apps frequently keep zero business/crypto logic in Java or Objective-C. Run `apk_packer_detector.py` (Android) or `macho_ipa_triage.py` (iOS — automatically detects Flutter, UniApp/DCloud, Unity IL2CPP + `global-metadata.dat` magic, React Native Hermes `.hbc` version, and Hybrid WebView) first; when any of the engines below appear, switch immediately to its dedicated toolchain.
+Modern mobile apps frequently keep zero business/crypto logic in Java or Objective-C. Run `apk_packer_detector.py` (Android) or `macho_ipa_triage.py` (iOS — automatically detects Flutter, UniApp/DCloud, Unity IL2CPP + `global-metadata.dat` magic, React Native Hermes `.hbc` version, and Hybrid WebView) first, or inspect extracted artifacts directly with the bundled CLI:
+
+```bash
+python <skill_dir>/scripts/engine_artifact_triage.py global-metadata.dat --json
+python <skill_dir>/scripts/engine_artifact_triage.py main.jsbundle --json
+python <skill_dir>/scripts/engine_artifact_triage.py app.wxapkg --json
+```
+- **Bundled CLI**: [engine_artifact_triage.py](./scripts/engine_artifact_triage.py)
 
 ---
 

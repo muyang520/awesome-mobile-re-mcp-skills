@@ -37,6 +37,8 @@ const JB_PATH_TOKENS = [
   "/private/var/lib/apt",
   "/private/var/stash",
   "/var/jb",
+  ".jbroot-",
+  "roothide",
   "/bin/bash",
   "/bin/sh",
   "trollstore",
@@ -49,7 +51,26 @@ const JB_PATH_TOKENS = [
 ];
 
 const JB_SCHEMES = ["cydia://", "sileo://", "zbra://", "filza://", "undecimus://", "trollstore://"];
-const DYLD_TOKENS = ["frida", "substrate", "substitute", "ellekit", "libhooker", "sslkillswitch", "cycript"];
+const DYLD_TOKENS = ["frida", "substrate", "substitute", "ellekit", "libhooker", "sslkillswitch", "cycript", "roothide", ".jbroot-"];
+let fakeSafeDyldName = null;
+
+function safeReadUtf8(p) {
+  if (!p || p.isNull()) return "";
+  try {
+    return p.readUtf8String() || "";
+  } catch (_e) {
+    return "";
+  }
+}
+
+function safeReadCString(p) {
+  if (!p || p.isNull()) return "";
+  try {
+    return p.readCString() || "";
+  } catch (_e) {
+    return "";
+  }
+}
 
 function findExport(moduleNames, symbolName) {
   for (let i = 0; i < moduleNames.length; i++) {
@@ -62,10 +83,16 @@ function findExport(moduleNames, symbolName) {
   return null;
 }
 
+function stripPtr(p) {
+  if (!p || p.isNull()) return p;
+  return typeof p.strip === "function" ? p.strip() : p;
+}
+
 function formatCaller(returnAddress) {
   if (!returnAddress || returnAddress.isNull()) return "unknown";
-  const mod = Process.findModuleByAddress(returnAddress);
-  return mod ? `${mod.name}!${returnAddress.sub(mod.base)}` : String(returnAddress);
+  const clean = stripPtr(returnAddress);
+  const mod = Process.findModuleByAddress(clean);
+  return mod ? `${mod.name}!${clean.sub(mod.base)}` : String(clean);
 }
 
 function isJailbreakPath(pathStr) {
@@ -138,10 +165,11 @@ function hookSysctl() {
 
 function hookPosixFileProbes() {
   const syms = [
-    { name: "stat", failVal: -1 },
-    { name: "lstat", failVal: -1 },
-    { name: "access", failVal: -1 },
-    { name: "fopen", failVal: 0 },
+    { name: "stat", pathIdx: 0, failVal: -1 },
+    { name: "lstat", pathIdx: 0, failVal: -1 },
+    { name: "access", pathIdx: 0, failVal: -1 },
+    { name: "faccessat", pathIdx: 1, failVal: -1 },
+    { name: "fopen", pathIdx: 0, failVal: 0 },
   ];
   for (let i = 0; i < syms.length; i++) {
     const spec = syms[i];
@@ -150,8 +178,7 @@ function hookPosixFileProbes() {
     Interceptor.attach(addr, {
       onEnter(args) {
         this.hit = false;
-        if (!args[0] || args[0].isNull()) return;
-        const p = args[0].readUtf8String();
+        const p = safeReadUtf8(args[spec.pathIdx]);
         if (isJailbreakPath(p)) {
           this.hit = true;
           this.path = p;
@@ -172,21 +199,20 @@ function hookPosixFileProbes() {
 function hookDyldEnumeration() {
   const addr = findExport(["libdyld.dylib", "libSystem.B.dylib"], "_dyld_get_image_name");
   if (!addr) return;
-  const fakeSafeName = Memory.allocUtf8String("/System/Library/Frameworks/Foundation.framework/Foundation");
+  fakeSafeDyldName = Memory.allocUtf8String("/System/Library/Frameworks/Foundation.framework/Foundation");
   Interceptor.attach(addr, {
     onEnter() {
       this.caller = formatCaller(this.returnAddress);
     },
     onLeave(retval) {
-      if (!retval || retval.isNull()) return;
-      const name = retval.readCString();
+      const name = safeReadCString(retval);
       if (!name) return;
       const low = name.toLowerCase();
       for (let i = 0; i < DYLD_TOKENS.length; i++) {
         if (low.includes(DYLD_TOKENS[i])) {
           console.log(`[DyldCheck] _dyld_get_image_name saw "${name}" @ ${this.caller} (mode=${CONFIG.MODE})`);
-          if (CONFIG.MODE === "bypass") {
-            retval.replace(fakeSafeName);
+          if (CONFIG.MODE === "bypass" && fakeSafeDyldName) {
+            retval.replace(fakeSafeDyldName);
           }
           break;
         }
@@ -199,24 +225,30 @@ function hookObjCProbes() {
   if (typeof ObjC === "undefined" || !ObjC.available) return;
 
   const NSFileManager = ObjC.classes.NSFileManager;
-  if (NSFileManager && NSFileManager["- fileExistsAtPath:"]) {
-    Interceptor.attach(NSFileManager["- fileExistsAtPath:"].implementation, {
-      onEnter(args) {
-        this.hit = false;
-        if (args[2].isNull()) return;
-        const p = new ObjC.Object(args[2]).toString();
-        if (isJailbreakPath(p)) {
-          this.hit = true;
-          this.path = p;
-          this.caller = formatCaller(this.returnAddress);
-        }
-      },
-      onLeave(retval) {
-        if (!this.hit) return;
-        console.log(`[JBCheck:NSFileManager] "${this.path}" @ ${this.caller} (mode=${CONFIG.MODE})`);
-        if (CONFIG.MODE === "bypass") retval.replace(ptr(0));
-      },
-    });
+  if (NSFileManager) {
+    for (const fmSel of ["- fileExistsAtPath:", "- fileExistsAtPath:isDirectory:"]) {
+      if (NSFileManager[fmSel]) {
+        Interceptor.attach(NSFileManager[fmSel].implementation, {
+          onEnter(args) {
+            this.hit = false;
+            if (args[2].isNull()) return;
+            try {
+              const p = new ObjC.Object(args[2]).toString();
+              if (isJailbreakPath(p)) {
+                this.hit = true;
+                this.path = p;
+                this.caller = formatCaller(this.returnAddress);
+              }
+            } catch (_e) {}
+          },
+          onLeave(retval) {
+            if (!this.hit) return;
+            console.log(`[JBCheck:NSFileManager] "${this.path}" @ ${this.caller} (mode=${CONFIG.MODE})`);
+            if (CONFIG.MODE === "bypass") retval.replace(ptr(0));
+          },
+        });
+      }
+    }
   }
 
   const UIApplication = ObjC.classes.UIApplication;

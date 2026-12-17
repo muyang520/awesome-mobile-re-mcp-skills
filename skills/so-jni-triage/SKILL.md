@@ -14,9 +14,9 @@ Reversing commercial Android `.so` libraries fails when an AI agent dumps thousa
 
 ## Stage 1: Binary Fingerprinting & Packer Triage (30 Seconds)
 
-Run the bundled zero-dependency ELF scanner first (parses `PT_DYNAMIC` even if section headers are stripped, lists `.init_array` constructors, static `Java_*` exports, and scans AES/SM4/SHA256/ChaCha20/TEA constants):
+Run the bundled zero-dependency ELF scanner first (parses `PT_DYNAMIC` even if section headers are stripped, recovers `DT_SYMTAB` + `DT_HASH` JNI exports, lists `.init_array` constructors, counts ARM64 inline `svc #0` sites, and maps AES/SM4/SM3/SHA256/ChaCha20/TEA constants to virtual addresses):
 ```bash
-python skills/so-jni-triage/scripts/elf_so_triage.py libtarget.so --json
+python <skill_dir>/scripts/elf_so_triage.py libtarget.so --json
 ```
 - **Bundled Helpers**: [elf_so_triage.py](./scripts/elf_so_triage.py) · [frida17_jni_and_init_tracer.js](./scripts/frida17_jni_and_init_tracer.js)
 
@@ -95,7 +95,7 @@ When `ida-pro-mcp` or `GhidraMCP` decompiles `sub_XXXXXX` and you see:
 - Opaque predicates (`((x * (x + 1)) & 1) == 0` — **BCF**), OR
 - Instruction substitution (`a + b` rewritten as `(a ^ b) + 2 * (a & b)` — **SUB**):
 
-**STOP calling `decompile_function` repeatedly on giant flattened functions** (wastes 20k–50k tokens and causes hallucinated control flow). Instead, pivot immediately to **Anchor-Driven + Trace-Driven Analysis**:
+**STOP calling `decompile_function` repeatedly on giant flattened functions** (wastes 20k–50k tokens and causes hallucinated control flow). **Default rule when the user has NOT specified a tool/approach: prioritize `Unicorn` emulation / `Frida` (`Interceptor` + `Stalker`) FIRST** (or `Unidbg` on Android) to capture live traces and boundaries, and only return to IDA/Ghidra once the hot crypto loops or VMP bytecode offsets are isolated:
 
 1. **Hook Input/Output Boundaries First**: Hook `mod.base.add(offset)` via Frida `Interceptor.attach`, feed **known deterministic inputs** (e.g., `"123456"`, `""`, `"a"`), and check if changing 1 bit of input changes output deterministically or includes timestamp/nonce/device-ID.
 2. **Scan Standard Crypto Constants & JNI Calls**:

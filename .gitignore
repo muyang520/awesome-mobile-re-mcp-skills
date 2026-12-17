@@ -6,3 +6,10 @@ Thumbs.db
 *.local.json
 .venv/
 node_modules/
+.theos/
+ios_agent/packages/
+ios_agent/obj/
+mcp_servers/ios_re_mcp/build/
+mcp_servers/ios_re_mcp/dist/
+mcp_servers/ios_re_mcp/ios_scrcpy/build/
+mcp_servers/ios_re_mcp/ios_scrcpy_native/build/

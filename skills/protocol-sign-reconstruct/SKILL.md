@@ -14,11 +14,13 @@ Follow this **4-step Ground-Truth Test Vector Loop** strictly. **Never declare a
 
 ---
 
+> **Script Path Rule**: Resolve `./scripts/http_packet_differ.py` relative to this `SKILL.md` (or `skills/protocol-sign-reconstruct/scripts/http_packet_differ.py` from the repository root).
+
 ## Step 1: Multi-Packet Differential Triage (`mitmproxy-mcp` / `Burp MCP`)
 
-Run the bundled HTTP packet differ on 2–3 captured raw HTTP requests to automatically classify timestamps, UUID nonces, and 128/160/256-bit hex or Base64 block-aligned signatures:
+Run the bundled HTTP packet differ on 2–3 captured raw HTTP requests to automatically normalize case-insensitive headers (`X-Sign` == `x-sign`), flatten nested JSON fields, split `Cookie` pairs, and isolate timestamps, UUID nonces, and 128/160/256-bit hex or Base64 block-aligned signatures:
 ```bash
-python skills/protocol-sign-reconstruct/scripts/http_packet_differ.py req1.http req2.http req3.http
+python <skill_dir>/scripts/http_packet_differ.py req1.http req2.http req3.http
 ```
 - **Bundled Helper**: [http_packet_differ.py](./scripts/http_packet_differ.py)
 
@@ -33,10 +35,15 @@ Capture at least **3 controlled requests** to the same endpoint before opening a
    - `40` hex chars (`20` bytes) -> SHA-1 / HMAC-SHA1.
    - `64` hex chars (`32` bytes) -> SHA-256 / HMAC-SHA256 / SM3.
    - Base64 (`=` padding or URL-safe `-_`) -> check decoded byte length (`len(raw)` multiple of 16 => block cipher AES/SM4 CBC/ECB; `12 + N + 16` => AES-GCM `[nonce || ciphertext || tag]`).
+4. **Target Field Confirmation Gate**:
+   - If the user already specified which header/body field(s) to reverse engineer, proceed directly to Step 2 with those fields.
+   - Otherwise, present the dynamic/encrypted candidate table from `http_packet_differ.py` and **ask the user to confirm which field(s) to target** before diving into decompilation.
 
 ---
 
 ## Step 2: Locate the Interceptor Injection Point (Top-Down, Not Bottom-Up)
+
+> **Default Obfuscation / Unspecified-Tool Rule**: When the target routine is obfuscated (OLLVM CFF/MBA/BCF, VMP bytecode, runtime-decrypted strings) and **the user has NOT specified which tool or strategy to use, prioritize `Unicorn` emulation / `Frida` (`Interceptor` + `Stalker`) dynamic tracing FIRST** to capture exact sub-function call graphs, timestamps/RNG calls, VMP entrypoints, and input/output buffers — before attempting manual full static de-obfuscation in IDA/Ghidra.
 
 Do **not** search `"MD5"` or `"AES"` globally across a 50 MB APK (returns 500+ irrelevant analytics SDK hits). Trace **backward from the exact header/field name**:
 

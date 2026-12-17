@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Production-Grade Test & Regression Suite for Awesome Mobile RE MCP & Skills v2.2.0.
+"""Production-Grade Test & Regression Suite for Awesome Mobile RE MCP & Skills v2.3.0.
 
 Covers all 11 audit dimensions:
 1. Lockfile (`dependencies.lock.json`), placeholder-free configs (`<=5` per scenario), and multi-client (`claude`, `vscode`, `codex` TOML) parity
@@ -69,11 +69,12 @@ class TestRepositoryV22(unittest.TestCase):
         self.assertIn("node", lock["toolchain"])
         self.assertEqual(lock["profile_requirements"]["ios-re"]["platforms"], ["Darwin"])
         self.assertEqual(lock["profile_requirements"]["ios-auto-re"]["platforms"], ["Darwin"])
+        self.assertEqual(lock["profile_requirements"]["ios-jb-auto-re"]["platforms"], ["Darwin"])
         self.assertEqual(lock["servers"]["radare2"]["requires"]["radare2"], ">=6.2.6")
         self.assertEqual(lock["servers"]["cyberchef"]["requires"]["node"], ">=24.0.0,<27.0.0")
 
         # Enforce <= 5 servers on all scenario profiles (excluding 'full' reference dictionary)
-        for prof in ("android-re", "ios-re", "android-auto-re", "ios-auto-re", "so-ollvm-crypto"):
+        for prof in ("android-re", "ios-re", "android-auto-re", "ios-auto-re", "ios-jb-auto-re", "so-ollvm-crypto"):
             self.assertLessEqual(len(lock["profiles"][prof]), 5, f"Profile {prof} exceeds 5-server budget")
 
         # Enforce pinned versions / commit SHAs & zero /PATH/TO or YOUR_* placeholders
@@ -98,14 +99,17 @@ class TestRepositoryV22(unittest.TestCase):
             ("ios-re", "claude", os.path.join(REPO_ROOT, "configs", "mcp_config.ios-re.json")),
             ("android-auto-re", "claude", os.path.join(REPO_ROOT, "configs", "mcp_config.android-auto-re.json")),
             ("ios-auto-re", "claude", os.path.join(REPO_ROOT, "configs", "mcp_config.ios-auto-re.json")),
+            ("ios-jb-auto-re", "claude", os.path.join(REPO_ROOT, "configs", "mcp_config.ios-jb-auto-re.json")),
             ("so-ollvm-crypto", "claude", os.path.join(REPO_ROOT, "configs", "mcp_config.so-ollvm-crypto.json")),
             ("full", "claude", os.path.join(REPO_ROOT, "configs", "mcp_config.full.json")),
             ("android-re", "vscode", os.path.join(REPO_ROOT, "configs", "vscode", "mcp.android-re.json")),
             ("android-auto-re", "vscode", os.path.join(REPO_ROOT, "configs", "vscode", "mcp.android-auto-re.json")),
             ("ios-auto-re", "vscode", os.path.join(REPO_ROOT, "configs", "vscode", "mcp.ios-auto-re.json")),
+            ("ios-jb-auto-re", "vscode", os.path.join(REPO_ROOT, "configs", "vscode", "mcp.ios-jb-auto-re.json")),
             ("android-re", "codex", os.path.join(REPO_ROOT, "configs", "codex", "config.android-re.toml")),
             ("android-auto-re", "codex", os.path.join(REPO_ROOT, "configs", "codex", "config.android-auto-re.toml")),
             ("ios-auto-re", "codex", os.path.join(REPO_ROOT, "configs", "codex", "config.ios-auto-re.toml")),
+            ("ios-jb-auto-re", "codex", os.path.join(REPO_ROOT, "configs", "codex", "config.ios-jb-auto-re.toml")),
         ]
         for prof, client, committed_path in checks:
             rendered = subprocess.check_output(
@@ -172,10 +176,21 @@ class TestRepositoryV22(unittest.TestCase):
             "Memory.readU32",
             "Module.findExportByName",
         ]
-        for js in js_files:
+        for js in js_files + [os.path.join(REPO_ROOT, "mcp_servers", "ios_re_mcp", "frida_ui_agent.js")]:
             src = read_text(js)
             for bad in banned_frida16:
                 self.assertNotIn(bad, src, f"Removed/deprecated Frida 17 API {bad} in {js}")
+
+        # Also lint all fenced JavaScript/JS blocks inside SKILL.md and references/*.md
+        skill_docs = sorted(
+            glob.glob(os.path.join(REPO_ROOT, "skills", "*", "SKILL.md"))
+            + glob.glob(os.path.join(REPO_ROOT, "skills", "*", "references", "*.md"))
+        )
+        for doc in skill_docs:
+            doc_txt = read_text(doc)
+            for block in re.findall(r"```(?:javascript|js)\s*\n(.*?)```", doc_txt, flags=re.S):
+                for bad in banned_frida16:
+                    self.assertNotIn(bad, block, f"Removed/deprecated Frida 17 API {bad} in fenced JS of {doc}")
 
         node_bin = shutil.which("node")
         if node_bin:
@@ -210,6 +225,7 @@ class TestRepositoryV22(unittest.TestCase):
                 writeU32: () => {},
                 writePointer: () => {},
                 toInt32: () => 1,
+                strip: () => fakePtr(Number(BigInt(Math.max(0, num)) & 0x0000ffffffffffffn)),
                 replace: () => {},
                 toString: () => '0x' + Math.max(0, num).toString(16)
               };
@@ -228,6 +244,16 @@ class TestRepositoryV22(unittest.TestCase):
               enumerateRanges: () => [{ base: fakePtr(isDarwin ? 0x104000000 : 0x70000000), size: 0x1000 }]
             };
 
+            const fakeFwMod = {
+              name: 'App',
+              path: '/private/var/containers/Bundle/Application/UUID/DemoApp.app/Frameworks/App.framework/App',
+              base: fakePtr(0x108000000),
+              size: 0x4000,
+              findExportByName: () => fakePtr(0x108000100),
+              enumerateSymbols: () => [],
+              enumerateRanges: () => [{ base: fakePtr(0x108000000), size: 0x1000 }]
+            };
+
             const fakeMethod = { implementation: fakePtr(0x104000300) };
             const fakeObjCClass = {
               $ownMethods: ['- signWithParams:'],
@@ -235,9 +261,13 @@ class TestRepositoryV22(unittest.TestCase):
               '- dataTaskWithRequest:completionHandler:': fakeMethod,
               '- dataTaskWithRequest:': fakeMethod,
               '- uploadTaskWithRequest:fromData:completionHandler:': fakeMethod,
+              '- downloadTaskWithRequest:completionHandler:': fakeMethod,
               '- setValue:forHTTPHeaderField:': fakeMethod,
+              '- addValue:forHTTPHeaderField:': fakeMethod,
+              '- setAllHTTPHeaderFields:': fakeMethod,
               '- evaluateServerTrust:forDomain:': fakeMethod,
               '- fileExistsAtPath:': fakeMethod,
+              '- fileExistsAtPath:isDirectory:': fakeMethod,
               '- canOpenURL:': fakeMethod,
             };
 
@@ -258,9 +288,9 @@ class TestRepositoryV22(unittest.TestCase):
                 arch: 'arm64',
                 platform: targetPlatform,
                 pointerSize: 8,
-                findModuleByName: () => fakeMod,
-                getModuleByName: () => fakeMod,
-                findModuleByAddress: () => fakeMod,
+                findModuleByName: (n) => (n === 'App' ? fakeFwMod : fakeMod),
+                getModuleByName: (n) => (n === 'App' ? fakeFwMod : fakeMod),
+                findModuleByAddress: (a) => (a && a._v >= 0x108000000 ? fakeFwMod : fakeMod),
                 enumerateModules: () => [fakeMod]
               },
               ObjC: {
@@ -305,16 +335,19 @@ class TestRepositoryV22(unittest.TestCase):
               if (ex.idaToRuntime('DemoApp', '0x100001234') !== '0x104001234') throw new Error('idaToRuntime failed');
               const back = ex.runtimeToIda('0x104001234');
               if (!back || back.idaAddr !== '0x100001234') throw new Error('runtimeToIda failed');
+              if (ex.idaToRuntime('App', '0x1234') !== '0x108001234') throw new Error('framework idaToRuntime failed');
+              const fwBack = ex.runtimeToIda('0x108001234');
+              if (!fwBack || fwBack.idaAddr !== '0x1234') throw new Error('framework runtimeToIda failed: ' + JSON.stringify(fwBack));
             }
             if (isDarwin && file.includes('frida17_ios_anti_detect')) {
               if (ex.getMode() !== 'probe' || ex.setMode('bypass') !== 'bypass') throw new Error('mode toggle failed');
-              if (hookedCount < 5) throw new Error('Expected iOS anti-detect hooks to install');
+              if (hookedCount < 7) throw new Error('Expected iOS anti-detect hooks to install');
             }
-            if (isDarwin && file.includes('frida17_ios_crypto_tracer') && hookedCount < 5) {
-              throw new Error('Expected iOS crypto tracer hooks to install');
+            if (isDarwin && file.includes('frida17_ios_crypto_tracer') && hookedCount < 20) {
+              throw new Error('Expected iOS crypto + streaming + SecKey hooks to install, got ' + hookedCount);
             }
-            if (isDarwin && file.includes('frida17_ios_network_and_pinning') && hookedCount < 4) {
-              throw new Error('Expected iOS network/pinning hooks to install');
+            if (isDarwin && file.includes('frida17_ios_network_and_pinning') && hookedCount < 9) {
+              throw new Error('Expected iOS network/pinning hooks to install, got ' + hookedCount);
             }
             """
             for js in js_files:
@@ -323,6 +356,11 @@ class TestRepositoryV22(unittest.TestCase):
                 for plat in ("linux", "darwin"):
                     run = subprocess.run([node_bin, "-e", harness, js, plat], capture_output=True, text=True)
                     self.assertEqual(run.returncode, 0, f"V8 mock execution failed for {js} ({plat}): {run.stderr}")
+            ui_agent = os.path.join(REPO_ROOT, "mcp_servers", "ios_re_mcp", "frida_ui_agent.js")
+            chk_ui = subprocess.run([node_bin, "--check", ui_agent], capture_output=True, text=True)
+            self.assertEqual(chk_ui.returncode, 0, chk_ui.stderr)
+            run_ui = subprocess.run([node_bin, "-e", harness, ui_agent, "darwin"], capture_output=True, text=True)
+            self.assertEqual(run_ui.returncode, 0, f"V8 mock execution failed for frida_ui_agent.js: {run_ui.stderr}")
 
     def test_04_apk_triage_and_windows_default_encoding(self):
         script = os.path.join(REPO_ROOT, "skills", "android-dex-unpacking", "scripts", "apk_packer_detector.py")
@@ -1323,6 +1361,1203 @@ class TestRepositoryV22(unittest.TestCase):
         auditor = os.path.join(REPO_ROOT, "scripts", "check_links.py")
         chk = subprocess.run([sys.executable, auditor, "--verify-snapshot"], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(chk.returncode, 0, chk.stderr)
+
+    def test_16_ios_polish_and_triage_regressions(self):
+        # 1. http_packet_differ: case-insensitive headers, Cookie split, nested JSON, Base64 padding guard
+        http_cli = os.path.join(REPO_ROOT, "skills", "protocol-sign-reconstruct", "scripts", "http_packet_differ.py")
+        with tempfile.TemporaryDirectory() as td:
+            p1 = os.path.join(td, "r1.http")
+            p2 = os.path.join(td, "r2.http")
+            with open(p1, "w", encoding="utf-8") as f:
+                f.write(
+                    "POST /api/v1/order HTTP/1.1\n"
+                    "X-Sign: aaaa1111bbbb2222cccc3333dddd4444\n"
+                    "Cookie: sid=fixed123; nonce=11111111-1111-4111-8111-111111111111\n"
+                    "Content-Type: application/json\n\n"
+                    '{"meta":{"ts":1765500001},"page":1}'
+                )
+            with open(p2, "w", encoding="utf-8") as f:
+                f.write(
+                    "POST /api/v1/order HTTP/2\n"
+                    "x-sign: 11112222333344445555666677778888\n"
+                    "cookie: sid=fixed123; nonce=22222222-2222-4222-8222-222222222222\n"
+                    "content-type: application/json\n\n"
+                    '{"meta":{"ts":1765500009},"page":2}'
+                )
+            diff_res = json.loads(subprocess.check_output([sys.executable, http_cli, p1, p2, "--json"], text=True, encoding="utf-8"))
+            self.assertIn("header:x-sign", diff_res["dynamic_fields"])
+            self.assertEqual(diff_res["dynamic_fields"]["header:x-sign"]["classification"], "hex_128bit (MD5 / HMAC-MD5 / AES-block)")
+            self.assertIn("cookie:nonce", diff_res["dynamic_fields"])
+            self.assertEqual(diff_res["constant_fields"].get("cookie:sid"), "fixed123")
+            self.assertIn("json:meta.ts", diff_res["dynamic_fields"])
+
+            # Base64 body ending in '==' must NOT be misclassified as form-urlencoded
+            b1 = os.path.join(td, "b1.http")
+            b2 = os.path.join(td, "b2.http")
+            with open(b1, "w", encoding="utf-8") as f:
+                f.write("POST /enc HTTP/1.1\n\nU2FsdGVkX19hYmNkZWZnaGlqa2xtbm9wcQ==")
+            with open(b2, "w", encoding="utf-8") as f:
+                f.write("POST /enc HTTP/1.1\n\nU2FsdGVkX18xMjM0NTY3ODkwMTIzNDU2Nzg==")
+            b_res = json.loads(subprocess.check_output([sys.executable, http_cli, b1, b2, "--json"], text=True, encoding="utf-8"))
+            self.assertIn("body:raw", b_res["dynamic_fields"])
+            self.assertNotIn("form:U2FsdGVkX19hYmNkZWZnaGlqa2xtbm9wcQ", b_res["dynamic_fields"])
+
+        # 2. apk_packer_detector: SQLite assets/data.db must NOT false-positive as NetEase Yidun
+        apk_cli = os.path.join(REPO_ROOT, "skills", "android-dex-unpacking", "scripts", "apk_packer_detector.py")
+        with tempfile.TemporaryDirectory() as td:
+            clean_apk = os.path.join(td, "sqlite_app.apk")
+            with zipfile.ZipFile(clean_apk, "w") as zf:
+                zf.writestr("classes.dex", b"dex\n035\x00" + b"\x00" * 200)
+                zf.writestr("assets/data.db", b"SQLite format 3\x00" + b"\x00" * 64)
+            apk_rep = json.loads(subprocess.check_output([sys.executable, apk_cli, clean_apk, "--json"], text=True, encoding="utf-8"))
+            self.assertEqual(apk_rep["detected_packers"], {})
+
+        # 3. elf_so_triage: stripped-section ELF64 recovers DT_SYMTAB + DT_HASH JNI exports, vaddr, and svc #0 count
+        elf_cli = os.path.join(REPO_ROOT, "skills", "so-jni-triage", "scripts", "elf_so_triage.py")
+        with tempfile.TemporaryDirectory() as td:
+            strtab = b"\x00JNI_OnLoad\x00Java_com_demo_Sign_hash\x00"
+            symtab = (
+                b"\x00" * 24
+                + struct.pack("<IBBHQQ", 1, 0x12, 0, 1, 0x401000, 32)
+                + struct.pack("<IBBHQQ", 12, 0x12, 0, 1, 0x401100, 64)
+            )
+            hashtab = struct.pack("<II", 1, 3) + struct.pack("<IIII", 0, 0, 0, 0)
+            dyn64 = (
+                struct.pack("<qQ", 5, 0x200)  # DT_STRTAB
+                + struct.pack("<qQ", 6, 0x240)  # DT_SYMTAB
+                + struct.pack("<qQ", 4, 0x2a0)  # DT_HASH
+                + struct.pack("<qQ", 11, 24)    # DT_SYMENT
+                + struct.pack("<qQ", 0, 0)
+            )
+            buf = bytearray(0x400)
+            buf[0:64] = b"\x7fELF\x02\x01\x01" + b"\x00" * 9 + struct.pack("<HHIQQQIHHHHHH", 3, 183, 1, 0, 64, 0, 0, 64, 56, 2, 64, 0, 0)
+            buf[64:120] = struct.pack("<IIQQQQQQ", 1, 5, 0, 0, 0, len(buf), len(buf), 0x1000)
+            buf[120:176] = struct.pack("<IIQQQQQQ", 2, 6, 0x180, 0x180, 0x180, len(dyn64), len(dyn64), 8)
+            buf[0x180 : 0x180 + len(dyn64)] = dyn64
+            buf[0x200 : 0x200 + len(strtab)] = strtab
+            buf[0x240 : 0x240 + len(symtab)] = symtab
+            buf[0x2A0 : 0x2A0 + len(hashtab)] = hashtab
+            buf[0x300:0x304] = b"\x01\x00\x00\xd4"  # ARM64 inline svc #0
+            buf[0x320:0x330] = bytes.fromhex("637c777bf26b6fc53001672bfed7ab76")
+            stripped_so = os.path.join(td, "stripped.so")
+            with open(stripped_so, "wb") as f:
+                f.write(buf)
+            so_rep = json.loads(subprocess.check_output([sys.executable, elf_cli, stripped_so, "--json"], text=True, encoding="utf-8"))
+            self.assertTrue(so_rep["has_jni_onload"])
+            self.assertEqual({e["name"] for e in so_rep["jni_exports"]}, {"JNI_OnLoad", "Java_com_demo_Sign_hash"})
+            self.assertEqual(so_rep["inline_svc0_count"], 1)
+            self.assertEqual(so_rep["crypto_constant_details"]["AES Forward S-Box"]["vaddr"], "0x320")
+
+        # 4. macho_ipa_triage capture_hints + app_extensions
+        ios_cli = os.path.join(REPO_ROOT, "skills", "ios-macho-re", "scripts", "macho_ipa_triage.py")
+        with tempfile.TemporaryDirectory() as td:
+            ipa_p = os.path.join(td, "Hints.ipa")
+            plist_b = plistlib.dumps(
+                {
+                    "CFBundleIdentifier": "com.demo.hints",
+                    "CFBundleExecutable": "HintsApp",
+                    "CFBundleShortVersionString": "1.0",
+                    "MinimumOSVersion": "15.0",
+                    "CFBundleURLTypes": [{"CFBundleURLSchemes": ["demoapp"]}],
+                    "NSAppTransportSecurity": {"NSExceptionDomains": {"api.demo.local": {"NSIncludesSubdomains": True}}},
+                },
+                fmt=plistlib.FMT_BINARY,
+            )
+            mh = struct.pack("<IIIIIIII", 0xFEEDFACF, 0x0100000C, 0, 2, 1, 24, 0x200000, 0) + struct.pack("<IIIII", 0x2C, 24, 0, 0, 0) + b"\x00" * 4
+            with zipfile.ZipFile(ipa_p, "w") as zf:
+                zf.writestr("Payload/Hints.app/Info.plist", plist_b)
+                zf.writestr("Payload/Hints.app/HintsApp", mh)
+                zf.writestr("Payload/Hints.app/PlugIns/Widget.appex/Info.plist", b"")
+            ipa_rep = json.loads(subprocess.check_output([sys.executable, ios_cli, ipa_p, "--json"], text=True, encoding="utf-8"))
+            self.assertEqual(ipa_rep["capture_hints"]["ats_exception_domains"], ["api.demo.local"])
+            self.assertEqual(ipa_rep["capture_hints"]["url_schemes"], ["demoapp"])
+            self.assertEqual(ipa_rep["capture_hints"]["app_extensions"], ["Widget.appex"])
+
+        # 5. engine_artifact_triage.py
+        eng_cli = os.path.join(REPO_ROOT, "skills", "il2cpp-hermes-miniapp", "scripts", "engine_artifact_triage.py")
+        with tempfile.TemporaryDirectory() as td:
+            hbc_p = os.path.join(td, "main.jsbundle")
+            with open(hbc_p, "wb") as f:
+                f.write(b"\xc6\x1f\xbc\x03\xc1\x03\x19\x1f" + struct.pack("<I", 94) + b"\x00" * 32)
+            hbc_rep = json.loads(subprocess.check_output([sys.executable, eng_cli, hbc_p, "--json"], text=True, encoding="utf-8"))
+            self.assertEqual(hbc_rep["artifact_type"], "hermes_bytecode")
+            self.assertEqual(hbc_rep["hbc_version"], 94)
+
+            meta_p = os.path.join(td, "global-metadata.dat")
+            with open(meta_p, "wb") as f:
+                f.write(b"\xaf\x1b\xb1\xfa" + struct.pack("<IIIII", 29, 24, 16, 40, 8) + b"\x00" * 40)
+            meta_rep = json.loads(subprocess.check_output([sys.executable, eng_cli, meta_p, "--json"], text=True, encoding="utf-8"))
+            self.assertTrue(meta_rep["standard_magic"])
+            self.assertEqual(meta_rep["metadata_version"], 29)
+            self.assertFalse(meta_rep["likely_encrypted"])
+
+        # 6. install.py presence-only tool check (`xcrun version 72.`) & evidence_bus report
+        spec = importlib.util.spec_from_file_location("installer_v23_check", os.path.join(REPO_ROOT, "install.py"))
+        inst = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(inst)
+        with mock.patch.object(inst.shutil, "which", return_value="/usr/bin/xcrun"):
+            with mock.patch.object(inst.subprocess, "run", return_value=mock.Mock(returncode=0, stdout="xcrun version 72.\n", stderr="")):
+                res = inst.probe_tool(["xcrun"], ["--version"], version_constraint=inst.combine_version_constraints([]))
+        self.assertTrue(res["ok"])
+
+        bus = os.path.join(REPO_ROOT, "skills", "mobile-auto-re-orchestrator", "scripts", "evidence_bus.py")
+        with tempfile.TemporaryDirectory() as td:
+            cdir = os.path.join(td, "case-rpt")
+            subprocess.check_call([sys.executable, bus, "init", "--root", cdir, "--case-id", "c-rpt"], stdout=subprocess.DEVNULL)
+            bad_ws = subprocess.run([sys.executable, bus, "append", "--root", cdir, "--stage", "screen", "--correlation-id", "   ", "--data", "k=v"], capture_output=True, text=True)
+            self.assertEqual(bad_ws.returncode, 2)
+            rpt = subprocess.run([sys.executable, bus, "report", "--root", cdir, "--format", "markdown"], capture_output=True, text=True)
+            self.assertEqual(rpt.returncode, 1)
+            self.assertIn("(INCOMPLETE)", rpt.stdout)
+
+    def test_17_ios_re_mcp_server_roothide_and_workflow(self):
+        server_path = os.path.join(REPO_ROOT, "mcp_servers", "ios_re_mcp", "server.py")
+        drivers_path = os.path.join(REPO_ROOT, "mcp_servers", "ios_re_mcp", "drivers.py")
+        addon_path = os.path.join(REPO_ROOT, "mcp_servers", "ios_re_mcp", "mitm_capture_addon.py")
+
+        # 1. Real MCP JSON-RPC 2.0 stdio handshake + tools/list + tools/call
+        reqs = [
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "test", "version": "1.0"}},
+            },
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "ios_aslr_convert",
+                    "arguments": {
+                        "module_base": "0x104a1c000",
+                        "static_addr": "0x1000284ac",
+                        "is_framework": False,
+                        "module_name": "TargetApp",
+                    },
+                },
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {
+                    "name": "ios_aslr_convert",
+                    "arguments": {
+                        "module_base": "0x108000000",
+                        "runtime_addr": "0x108001234",
+                        "is_framework": True,
+                        "module_name": "App",
+                    },
+                },
+            },
+        ]
+        stdin_blob = "\n".join(json.dumps(r) for r in reqs) + "\n"
+        proc = subprocess.run(
+            [sys.executable, server_path],
+            input=stdin_blob,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=15,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        resps = {r["id"]: r for r in (json.loads(line) for line in proc.stdout.splitlines() if line.strip())}
+        self.assertEqual(resps[1]["result"]["serverInfo"]["name"], "ios-re-mcp")
+        tool_names = {t["name"] for t in resps[2]["result"]["tools"]}
+        self.assertEqual(len(tool_names), 11)
+        for expected_tool in ("ios_device_preflight", "ios_prepare_ipa", "ios_screen_inspect", "ios_ui_act", "ios_act_and_capture", "ios_runtime_probe"):
+            self.assertIn(expected_tool, tool_names)
+
+        aslr_main = json.loads(resps[3]["result"]["content"][0]["text"])
+        self.assertEqual(aslr_main["runtime_addr"], "0x104a444ac")
+        self.assertEqual(aslr_main["lldb_breakpoint_cmd"], "br s -a 0x104a444ac")
+        aslr_fw = json.loads(resps[4]["result"]["content"][0]["text"])
+        self.assertEqual(aslr_fw["ida_addr"], "0x1234")
+
+        # 2. In-process test of ios_act_and_capture auto-diff + Target Field Confirmation Gate & Human Checkpoint
+        srv_mod = importlib.util.spec_from_file_location("ios_re_mcp_srv_test", server_path)
+        server_module = importlib.util.module_from_spec(srv_mod)
+        srv_mod.loader.exec_module(server_module)
+        srv = server_module.IosReMcpServer()
+
+        with tempfile.TemporaryDirectory() as td:
+            cdir = os.path.join(td, "cap")
+            fdir = os.path.join(cdir, "flows")
+            os.makedirs(fdir, exist_ok=True)
+            f1 = os.path.join(fdir, "flow-000001.http")
+            f2 = os.path.join(fdir, "flow-000002.http")
+            with open(f1, "w", encoding="utf-8") as h:
+                h.write("POST /api/v1/login HTTP/1.1\nHost: api.demo.local\nX-Sign: aaaa1111bbbb2222cccc3333dddd4444\n\n{\"ts\":1765500001}")
+            with open(f2, "w", encoding="utf-8") as h:
+                h.write("POST /api/v1/login HTTP/1.1\nHost: api.demo.local\nX-Sign: 99998888777766665555444433332222\n\n{\"ts\":1765500005}")
+
+            now = 2000000000.0
+            with open(os.path.join(cdir, "flows.jsonl"), "w", encoding="utf-8") as jf:
+                for fid, path, ep in (("flow-000001", f1, now - 10), ("flow-000002", f2, now + 1)):
+                    jf.write(json.dumps({
+                        "flow_id": fid,
+                        "epoch": ep,
+                        "method": "POST",
+                        "host": "api.demo.local",
+                        "path": "/api/v1/login",
+                        "status_code": 200,
+                        "raw_http_path": path,
+                    }) + "\n")
+
+            with mock.patch.object(server_module.time, "time", return_value=now):
+                with mock.patch.object(srv.frida_ui, "tap_element", return_value={"ok": True, "method": "UIControl.sendActionsForControlEvents"}):
+                    out_ask, is_err = srv.dispatch_tool(
+                        "ios_act_and_capture",
+                        {"action": "tap", "text": "Query", "capture_dir": cdir, "settle_seconds": 0},
+                    )
+            self.assertFalse(is_err)
+            self.assertTrue(out_ask["ok"])
+            self.assertTrue(out_ask["needs_target_field_confirmation"])
+            self.assertIn("header:x-sign", out_ask["endpoint_diffs"][0]["dynamic_candidates"])
+
+            with mock.patch.object(server_module.time, "time", return_value=now):
+                with mock.patch.object(srv.frida_ui, "tap_element", return_value={"ok": True, "method": "UIControl.sendActionsForControlEvents"}):
+                    out_locked, _ = srv.dispatch_tool(
+                        "ios_act_and_capture",
+                        {"action": "tap", "text": "Query", "capture_dir": cdir, "settle_seconds": 0, "target_fields": ["x-sign"]},
+                    )
+            self.assertFalse(out_locked["needs_target_field_confirmation"])
+            self.assertEqual(len(out_locked["target_fields_locked"]), 1)
+
+            # Sensitive button without human_confirmed must stop at Human Checkpoint
+            with mock.patch.object(srv.frida_ui, "tap_element", return_value={"ok": False, "requiresHumanCheckpoint": True, "reason": "Sensitive password button"}):
+                chk, is_err_chk = srv.dispatch_tool("ios_ui_act", {"action": "tap", "text": "支付", "driver": "frida"})
+            self.assertFalse(is_err_chk)
+            self.assertTrue(chk["requiresHumanCheckpoint"])
+
+        # 3. Drivers: iPhone 13 Pro (iPhone14,2 arm64e) discovery & mitm_capture_addon host filter
+        drv_spec = importlib.util.spec_from_file_location("ios_re_mcp_drv_test", drivers_path)
+        drv_mod = importlib.util.module_from_spec(drv_spec)
+        drv_spec.loader.exec_module(drv_mod)
+
+        def fake_which(cmd):
+            return f"/usr/local/bin/{cmd}" if cmd in ("idevice_id", "ideviceinfo", "frida-ls-devices") else None
+
+        def fake_run(cmd, **kwargs):
+            if cmd[0].endswith("idevice_id"):
+                return {"ok": True, "returncode": 0, "stdout": "00008110-0011223344556677\n", "stderr": ""}
+            if cmd[0].endswith("ideviceinfo"):
+                return {
+                    "ok": True,
+                    "returncode": 0,
+                    "stdout": "DeviceName: iPhone 13 Pro\nProductType: iPhone14,2\nProductVersion: 16.5\nCPUArchitecture: arm64e\n",
+                    "stderr": "",
+                }
+            if cmd[0].endswith("frida-ls-devices"):
+                return {
+                    "ok": True,
+                    "returncode": 0,
+                    "stdout": "Id Type Name\n---\n00008110-0011223344556677 usb iPhone 13 Pro\n",
+                    "stderr": "",
+                }
+            return {"ok": False, "returncode": 1, "stdout": "", "stderr": ""}
+
+        with mock.patch.object(drv_mod.shutil, "which", side_effect=fake_which):
+            with mock.patch.object(drv_mod, "_run_cmd", side_effect=fake_run):
+                inv = drv_mod.discover_ios_devices(probe_drivers=False)
+        self.assertEqual(inv["device_count"], 1)
+        self.assertEqual(inv["devices"][0]["model_name"], "iPhone 13 Pro")
+        self.assertEqual(inv["devices"][0]["cpu_arch"], "arm64e")
+        self.assertTrue(inv["devices"][0]["frida_visible"])
+
+        addon_spec = importlib.util.spec_from_file_location("mitm_addon_test", addon_path)
+        addon_mod = importlib.util.module_from_spec(addon_spec)
+        addon_spec.loader.exec_module(addon_mod)
+        self.assertTrue(addon_mod._host_matches("gateway.apple.com", addon_mod.DEFAULT_EXCLUDES))
+        self.assertFalse(addon_mod._host_matches("api.target.local", addon_mod.DEFAULT_EXCLUDES))
+
+    def test_18_ios_re_agent_driver_and_tweak_artifacts(self):
+        import http.server
+        import shutil
+        import threading
+
+        # 1. Verify ultra-thin SpringBoard tweak sources and safety invariants
+        agent_dir = os.path.join(REPO_ROOT, "ios_agent")
+        required_files = [
+            "Makefile",
+            "control",
+            "IosReAgent.plist",
+            "Tweak.x",
+            "IosReTouchEngine.h",
+            "IosReTouchEngine.m",
+            "IosReVideoStreamer.h",
+            "IosReVideoStreamer.m",
+            "IosReHttpServer.h",
+            "IosReHttpServer.m",
+            "build_all.sh",
+            "README.md",
+        ]
+        for fname in required_files:
+            fpath = os.path.join(agent_dir, fname)
+            self.assertTrue(os.path.isfile(fpath), f"Missing ios_agent source file: {fname}")
+
+        with open(os.path.join(agent_dir, "IosReAgent.plist"), "r", encoding="utf-8") as f:
+            plist_txt = f.read()
+        self.assertIn("com.apple.springboard", plist_txt)
+        self.assertNotIn("com.apple.UIKit", plist_txt)
+
+        with open(os.path.join(agent_dir, "IosReTouchEngine.m"), "r", encoding="utf-8") as f:
+            touch_m = f.read()
+        self.assertIn("atNormalizedPoint:", touch_m)
+        self.assertIn("cx / sw", touch_m)
+        self.assertIn("keyRepresentationWithType:", touch_m)
+        self.assertIn("generalPasteboard", touch_m)
+        self.assertNotIn("8098", touch_m)
+
+        with open(os.path.join(agent_dir, "IosReVideoStreamer.m"), "r", encoding="utf-8") as f:
+            video_m = f.read()
+        self.assertIn("CARenderServerRenderDisplay", video_m)
+        self.assertIn("VTCompressionSessionCreate", video_m)
+        self.assertIn("VTPixelTransferSessionTransferImage", video_m)
+        self.assertIn("TCP_NODELAY", video_m)
+        self.assertIn("kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange", video_m)
+
+        with open(os.path.join(agent_dir, "IosReHttpServer.m"), "r", encoding="utf-8") as f:
+            http_m = f.read()
+        self.assertIn("INADDR_LOOPBACK", http_m)
+        self.assertIn("SO_NOSIGPIPE", http_m)
+        self.assertIn("TCP_NODELAY", http_m)
+        self.assertIn("constantTimeEquals", http_m)
+        self.assertIn("isPrivateIPv4HostOrder", http_m)
+        self.assertIn("/wifi", http_m)
+        self.assertIn("/clipboard", http_m)
+        self.assertIn("/wake", http_m)
+        self.assertIn("/stream/touch", http_m)
+        self.assertIn("/touch", http_m)
+        self.assertIn("NSNetService", http_m)
+        self.assertIn("_iosreagent._tcp.", http_m)
+        self.assertIn("/stream/h264", http_m)
+        self.assertIn("/stream/mjpeg", http_m)
+        self.assertIn("/key", http_m)
+        self.assertIn("/type", http_m)
+        self.assertNotIn("INADDR_ANY", http_m)
+
+        # If prebuilt .debs and dpkg-deb exist locally, verify all 3 jailbreak architectures
+        dist_dir = os.path.join(agent_dir, "dist")
+        expected_debs = {
+            "roothide-mu_ios_agent_1.3.0_iphoneos-arm64e.deb": "Architecture: iphoneos-arm64e",
+            "rootless-mu_ios_agent_1.3.0_iphoneos-arm64.deb": "Architecture: iphoneos-arm64",
+            "rootful-mu_ios_agent_1.3.0_iphoneos-arm.deb": "Architecture: iphoneos-arm",
+        }
+        dpkg_deb = shutil.which("dpkg-deb")
+        if dpkg_deb and os.path.isdir(dist_dir):
+            for deb_name, arch_line in expected_debs.items():
+                deb_path = os.path.join(dist_dir, deb_name)
+                self.assertTrue(os.path.isfile(deb_path), f"Missing v1.3.0 deb: {deb_path}")
+                info_out = subprocess.check_output([dpkg_deb, "-I", deb_path], text=True, encoding="utf-8")
+                self.assertIn(arch_line, info_out)
+                self.assertIn("Version: 1.3.0", info_out)
+                contents_out = subprocess.check_output([dpkg_deb, "-c", deb_path], text=True, encoding="utf-8")
+                self.assertIn("IosReAgent.dylib", contents_out)
+                self.assertIn("IosReAgent.plist", contents_out)
+                self.assertNotIn("IosReTouchDaemon", contents_out)
+
+        # 2. Spin up a local HTTP server mimicking ios-re-agent (:8099) and verify end-to-end driver & MCP routing
+        recorded = []
+        fake_png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24
+
+        class MockIosReAgentHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                return
+
+            def _reply_json(self, obj, code=200):
+                body = json.dumps(obj).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                recorded.append(("GET", self.path, None))
+                if self.path == "/health":
+                    self._reply_json({
+                        "ok": True,
+                        "agent": "ios-re-agent",
+                        "version": "1.0.0",
+                        "jb_scheme": "roothide",
+                        "arch": "arm64e",
+                        "hid_ready": True,
+                        "screenshot_ready": True,
+                        "frontmost_bundle_id": "com.demo.target",
+                    })
+                elif self.path == "/frontmost":
+                    self._reply_json({
+                        "ok": True,
+                        "frontmost_bundle_id": "com.demo.target",
+                        "display_name": "DemoTarget",
+                        "pid": 4321,
+                        "screen_locked": False,
+                        "screen": {"width": 390, "height": 844, "scale": 3.0},
+                    })
+                elif self.path.startswith("/screenshot"):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/png")
+                    self.send_header("Content-Length", str(len(fake_png)))
+                    self.end_headers()
+                    self.wfile.write(fake_png)
+                elif self.path == "/clipboard":
+                    self._reply_json({"ok": True, "text": "phone-clip-xyz"})
+                else:
+                    self._reply_json({"ok": False, "error": "not found"}, code=404)
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0") or "0")
+                raw = self.rfile.read(length) if length > 0 else b"{}"
+                data = json.loads(raw.decode("utf-8"))
+                recorded.append(("POST", self.path, data))
+                if self.path == "/tap":
+                    self._reply_json({"ok": True, "driver": "ios-re-agent", "x": data["x"], "y": data["y"]})
+                elif self.path == "/swipe":
+                    self._reply_json({"ok": True, "driver": "ios-re-agent", "steps": data.get("steps", 12)})
+                elif self.path == "/press":
+                    self._reply_json({"ok": True, "driver": "ios-re-agent", "key": data["key"]})
+                elif self.path == "/launch":
+                    self._reply_json({"ok": True, "driver": "ios-re-agent", "bundle_id": data["bundle_id"]})
+                elif self.path == "/terminate":
+                    self._reply_json({"ok": True, "driver": "ios-re-agent", "bundle_id": data["bundle_id"]})
+                elif self.path == "/key":
+                    self._reply_json({"ok": True, "driver": "ios-re-agent", "key": data.get("key", "")})
+                elif self.path == "/type":
+                    self._reply_json({"ok": True, "driver": "ios-re-agent", "method": data.get("method", "auto"), "length": len(data.get("text", ""))})
+                elif self.path == "/clipboard":
+                    self._reply_json({"ok": True, "driver": "ios-re-agent", "length": len(data.get("text", ""))})
+                elif self.path == "/wake":
+                    self._reply_json({"ok": True, "driver": "ios-re-agent"})
+                else:
+                    self._reply_json({"ok": False, "error": "unknown"}, code=404)
+
+        httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), MockIosReAgentHandler)
+        mock_port = httpd.server_address[1]
+        t = threading.Thread(target=httpd.serve_forever, daemon=True)
+        t.start()
+        try:
+            server_path = os.path.join(REPO_ROOT, "mcp_servers", "ios_re_mcp", "server.py")
+            srv_spec = importlib.util.spec_from_file_location("ios_re_mcp_srv_agent_test", server_path)
+            srv_mod = importlib.util.module_from_spec(srv_spec)
+            srv_spec.loader.exec_module(srv_mod)
+            srv = srv_mod.IosReMcpServer()
+
+            class StubIproxy:
+                def resolve_endpoint(self, remote_port, udid=None):
+                    if int(remote_port) == 8099:
+                        return "127.0.0.1", mock_port, None
+                    return None, None, "not running"
+
+            srv.iproxy = StubIproxy()
+            srv.ios_agent.iproxy = srv.iproxy
+
+            # Preflight driver discovery must detect ios_re_agent first and populate jb_scheme=roothide
+            def fake_which(cmd):
+                return f"/usr/local/bin/{cmd}" if cmd in ("idevice_id", "frida-ls-devices") else None
+
+            def fake_run(cmd, **kwargs):
+                if cmd[0].endswith("idevice_id"):
+                    return {"ok": True, "returncode": 0, "stdout": "00008110-0011223344556677\n", "stderr": ""}
+                if cmd[0].endswith("frida-ls-devices"):
+                    return {"ok": True, "returncode": 0, "stdout": "Id Type Name\n---\n00008110-0011223344556677 usb iPhone 13 Pro\n", "stderr": ""}
+                return {"ok": False, "returncode": 1, "stdout": "", "stderr": ""}
+
+            with mock.patch.object(srv_mod.drivers.shutil, "which", side_effect=fake_which):
+                with mock.patch.object(srv_mod.drivers, "_run_cmd", side_effect=fake_run):
+                    inv = srv_mod.drivers.discover_ios_devices(iproxy_mgr=srv.iproxy, probe_drivers=True)
+            self.assertEqual(inv["devices"][0]["available_ui_drivers"][0], "ios_re_agent")
+            self.assertEqual(inv["devices"][0]["jb_scheme"], "roothide")
+
+            # ios_screen_inspect must pick up frontmost_bundle_id and screenshot via ios_re_agent
+            with tempfile.TemporaryDirectory() as td:
+                shot_out = os.path.join(td, "snap.png")
+                with mock.patch.object(srv.frida_ui, "inspect_screen", return_value={"ok": True, "elementCount": 1, "elements": [{"index": 0, "text": "Go"}]}):
+                    insp, is_err = srv.dispatch_tool("ios_screen_inspect", {"screenshot_path": shot_out})
+                self.assertFalse(is_err)
+                self.assertTrue(insp["ok"])
+                self.assertEqual(insp["frontmost"]["frontmost_bundle_id"], "com.demo.target")
+                self.assertEqual(insp["screenshot"]["method"], "ios_re_agent")
+                self.assertTrue(os.path.isfile(shot_out))
+                with open(shot_out, "rb") as sf:
+                    self.assertEqual(sf.read(), fake_png)
+
+            # ios_ui_act coordinate tap, swipe, press, launch_app, terminate_app all route to ios_re_agent
+            tap_res, is_err = srv.dispatch_tool("ios_ui_act", {"action": "tap", "x": 195, "y": 420})
+            self.assertFalse(is_err)
+            self.assertTrue(tap_res["ok"])
+            self.assertEqual(tap_res["driver"], "ios-re-agent")
+
+            sw_res, is_err = srv.dispatch_tool("ios_ui_act", {"action": "swipe", "x": 195, "y": 650, "x2": 195, "y2": 200})
+            self.assertFalse(is_err)
+            self.assertTrue(sw_res["ok"])
+            self.assertEqual(sw_res["driver"], "ios-re-agent")
+
+            pr_res, is_err = srv.dispatch_tool("ios_ui_act", {"action": "press", "key": "home"})
+            self.assertFalse(is_err)
+            self.assertTrue(pr_res["ok"])
+            self.assertEqual(pr_res["key"], "home")
+
+            ln_res, is_err = srv.dispatch_tool("ios_ui_act", {"action": "launch_app", "target_app": "com.demo.target"})
+            self.assertFalse(is_err)
+            self.assertTrue(ln_res["ok"])
+            self.assertEqual(ln_res["bundle_id"], "com.demo.target")
+
+            tm_res, is_err = srv.dispatch_tool("ios_ui_act", {"action": "terminate_app", "target_app": "com.demo.target"})
+            self.assertFalse(is_err)
+            self.assertTrue(tm_res["ok"])
+            self.assertEqual(tm_res["bundle_id"], "com.demo.target")
+
+            ty_res, is_err = srv.dispatch_tool("ios_ui_act", {"action": "input_text", "driver": "ios_re_agent", "text": "网易新闻"})
+            self.assertFalse(is_err)
+            self.assertTrue(ty_res["ok"])
+            self.assertEqual(ty_res["length"], 4)
+
+            key_res = srv.ios_agent.send_key("enter", modifiers=["cmd"])
+            self.assertTrue(key_res["ok"])
+
+            cb_get = srv.ios_agent.get_clipboard()
+            self.assertTrue(cb_get["ok"])
+            self.assertEqual(cb_get["text"], "phone-clip-xyz")
+            cb_set = srv.ios_agent.set_clipboard("mac-to-phone")
+            self.assertTrue(cb_set["ok"])
+            wk_res = srv.ios_agent.wake()
+            self.assertTrue(wk_res["ok"])
+
+            post_paths = [p for m, p, _ in recorded if m == "POST"]
+            self.assertEqual(post_paths, ["/tap", "/swipe", "/press", "/launch", "/terminate", "/type", "/key", "/clipboard", "/wake"])
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_19_ios_scrcpy_and_live_viewer(self):
+        import base64
+        import hashlib
+        import http.server
+        import platform
+        import plistlib
+        import socket
+        import struct
+        import threading
+        import urllib.error
+        import urllib.request
+
+        mcp_dir = os.path.join(REPO_ROOT, "mcp_servers", "ios_re_mcp")
+        scrcpy_dir = os.path.join(mcp_dir, "ios_scrcpy")
+        for rel in (
+            "live_viewer.py",
+            "ios_scrcpy.py",
+            os.path.join("ios_scrcpy", "IosScrcpy.m"),
+            os.path.join("ios_scrcpy", "Info.plist"),
+            os.path.join("ios_scrcpy", "build.sh"),
+            os.path.join("ios_scrcpy_native", "CMakeLists.txt"),
+            os.path.join("ios_scrcpy_native", "build.sh"),
+            os.path.join("ios_scrcpy_native", "build.ps1"),
+            os.path.join("ios_scrcpy_native", "README.md"),
+            os.path.join("ios_scrcpy_native", "src", "main.c"),
+            os.path.join("ios_scrcpy_native", "src", "net.h"),
+            os.path.join("ios_scrcpy_native", "src", "net.c"),
+            os.path.join("ios_scrcpy_native", "src", "video.h"),
+            os.path.join("ios_scrcpy_native", "src", "video.c"),
+            os.path.join("ios_scrcpy_native", "src", "input_queue.h"),
+            os.path.join("ios_scrcpy_native", "src", "input_queue.c"),
+        ):
+            self.assertTrue(os.path.isfile(os.path.join(mcp_dir, rel)), f"Missing mirror artifact: {rel}")
+
+        with open(os.path.join(scrcpy_dir, "Info.plist"), "rb") as pf:
+            plist_obj = plistlib.load(pf)
+        self.assertEqual(plist_obj.get("CFBundleIdentifier"), "com.muyang.iosscrcpy")
+        self.assertTrue(bool(plist_obj.get("NSCameraUsageDescription")))
+
+        # Mock ios-re-agent v1.2.0 with Wi-Fi X-Auth-Token enforcement, IRH2 H.264 stream, MJPEG stream, /key, /type, and JPEG->PNG fallback
+        fake_png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+        fake_jpg = b"\xff\xd8\xff\xe0" + b"\x00" * 24 + b"\xff\xd9"
+        fake_annexb = b"\x00\x00\x00\x01\x67\x42\xe0\x1f\x00\x00\x00\x01\x68\xce\x3c\x80\x00\x00\x00\x01\x65\x88\x84"
+        expected_token = "a1b2c3d4e5f60718293a4b5c"
+        stream_state = {"enable_h264": True, "require_token": True}
+        recorded = []
+
+        class MockAgentHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                return
+
+            def _send_json(self, obj, code=200):
+                b = json.dumps(obj).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+
+            def _check_auth(self):
+                if not stream_state["require_token"]:
+                    return True
+                tok = self.headers.get("X-Auth-Token", "")
+                if tok != expected_token:
+                    self._send_json({"ok": False, "error": "Unauthorized"}, code=401)
+                    return False
+                return True
+
+            def do_GET(self):
+                recorded.append(("GET", self.path))
+                if not self._check_auth():
+                    return
+                if self.path == "/health":
+                    self._send_json({
+                        "ok": True,
+                        "agent": "ios-re-agent",
+                        "version": "1.2.0" if stream_state["enable_h264"] else "1.0.3",
+                        "jb_scheme": "roothide",
+                        "arch": "arm64e",
+                        "ios_version": "16.5",
+                        "transport": "wifi",
+                        "wifi_enabled": True,
+                        "wifi_listening": True,
+                        "wifi_ip": "192.168.1.100",
+                        "wifi_port": 8099,
+                        "ax_backboard_ready": True,
+                        "keyboard_ready": stream_state["enable_h264"],
+                        "h264_stream_ready": stream_state["enable_h264"],
+                        "screen": {"width": 390, "height": 844, "scale": 3.0},
+                    })
+                elif self.path == "/frontmost":
+                    self._send_json({"ok": True, "frontmost_bundle_id": "com.demo.app", "pid": 999})
+                elif self.path.startswith("/stream/h264"):
+                    if not stream_state["enable_h264"]:
+                        self._send_json({"ok": False, "error": "Unknown route"}, code=404)
+                        return
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/octet-stream")
+                    self.send_header("X-Capture-Backend", "render_server")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    shdr = b"IRH2" + struct.pack("!HHHH", 540, 1170, 60, 1)
+                    pkt = bytes([1]) + struct.pack("!QI", 123456, len(fake_annexb)) + fake_annexb
+                    self.wfile.write(shdr + pkt)
+                    self.wfile.flush()
+                elif self.path.startswith("/stream/mjpeg"):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    part = (
+                        f"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: {len(fake_jpg)}\r\n\r\n".encode("ascii")
+                        + fake_jpg
+                        + b"\r\n"
+                    )
+                    self.wfile.write(part)
+                    self.wfile.flush()
+                elif "format=jpeg" in self.path:
+                    self._send_json({"ok": False, "error": "Failed to encode screenshot image"}, code=500)
+                elif self.path.startswith("/screenshot"):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/png")
+                    self.send_header("Content-Length", str(len(fake_png)))
+                    self.end_headers()
+                    self.wfile.write(fake_png)
+                else:
+                    self._send_json({"ok": False, "error": "not found"}, code=404)
+
+            def do_POST(self):
+                if not self._check_auth():
+                    return
+                length = int(self.headers.get("Content-Length", "0") or "0")
+                body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
+                recorded.append(("POST", self.path, body))
+                if self.path == "/wifi":
+                    self._send_json({
+                        "ok": True,
+                        "wifi_enabled": True,
+                        "wifi_listening": True,
+                        "wifi_ip": "192.168.1.100",
+                        "wifi_port": 8099,
+                        "connect_url": "http://192.168.1.100:8099",
+                        "token": expected_token,
+                    })
+                else:
+                    self._send_json({"ok": True, "echo": self.path, "body": body})
+
+        def _ws_read_frame(sock):
+            hdr = sock.recv(2)
+            while len(hdr) < 2:
+                ch = sock.recv(2 - len(hdr))
+                if not ch:
+                    raise EOFError("ws header eof")
+                hdr += ch
+            opcode = hdr[0] & 0x0F
+            ln = hdr[1] & 0x7F
+            if ln == 126:
+                ext = sock.recv(2)
+                ln = struct.unpack("!H", ext)[0]
+            elif ln == 127:
+                ext = sock.recv(8)
+                ln = struct.unpack("!Q", ext)[0]
+            payload = bytearray()
+            while len(payload) < ln:
+                ch = sock.recv(ln - len(payload))
+                if not ch:
+                    raise EOFError("ws payload eof")
+                payload.extend(ch)
+            return opcode, bytes(payload)
+
+        def _ws_connect(port, path):
+            sock = socket.create_connection(("127.0.0.1", port), timeout=5.0)
+            sock.settimeout(5.0)
+            ws_key = "dGhlIHNhbXBsZSBub25jZQ=="
+            req = (
+                f"GET {path} HTTP/1.1\r\n"
+                f"Host: 127.0.0.1:{port}\r\n"
+                "Upgrade: websocket\r\n"
+                "Connection: Upgrade\r\n"
+                f"Sec-WebSocket-Key: {ws_key}\r\n"
+                "Sec-WebSocket-Version: 13\r\n\r\n"
+            ).encode("ascii")
+            sock.sendall(req)
+            buf = bytearray()
+            while b"\r\n\r\n" not in buf:
+                ch = sock.recv(1024)
+                if not ch:
+                    break
+                buf.extend(ch)
+            sep = buf.find(b"\r\n\r\n")
+            resp_hdr = buf[:sep].decode("ascii", errors="replace")
+            expected_acc = base64.b64encode(
+                hashlib.sha1((ws_key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")).digest()
+            ).decode("ascii")
+            return sock, resp_hdr, expected_acc, bytes(buf[sep + 4:])
+
+        agent_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), MockAgentHandler)
+        agent_port = agent_srv.server_address[1]
+        agent_url = f"http://127.0.0.1:{agent_port}"
+        threading.Thread(target=agent_srv.serve_forever, daemon=True).start()
+
+        viewer_srv = None
+        try:
+            # 1. Verify live_viewer.py HTML, /ws/h264 WebCodecs bridge, /api/mjpeg, /api/key, /api/type & fallback
+            lv_spec = importlib.util.spec_from_file_location(
+                "live_viewer_under_test", os.path.join(mcp_dir, "live_viewer.py")
+            )
+            lv_mod = importlib.util.module_from_spec(lv_spec)
+            lv_spec.loader.exec_module(lv_mod)
+
+            # Verify missing token gets rejected with 401 before setting valid Wi-Fi token
+            bad_proxy = lv_mod.AgentProxy(agent_url=agent_url, auth_token="wrong-token")
+            st_unauth, _, _ = bad_proxy.request("GET", "/health")
+            self.assertEqual(st_unauth, 401)
+
+            proxy = lv_mod.AgentProxy(agent_url=agent_url, auth_token=expected_token)
+            viewer_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), lv_mod.make_handler(proxy, initial_fps=60, initial_width=540))
+            vport = viewer_srv.server_address[1]
+            threading.Thread(target=viewer_srv.serve_forever, daemon=True).start()
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{vport}/", timeout=5) as r:
+                html = r.read().decode("utf-8")
+                self.assertEqual(r.status, 200)
+                self.assertIn("iOS RE Scrcpy Web", html)
+                self.assertIn("VideoDecoder", html)
+                self.assertIn("compositionend", html)
+                self.assertIn("requestAnimationFrame", html)
+            with urllib.request.urlopen(f"http://127.0.0.1:{vport}/api/health", timeout=5) as r:
+                h = json.loads(r.read().decode("utf-8"))
+                self.assertTrue(h["ok"])
+                self.assertEqual(h["version"], "1.2.0")
+                self.assertEqual(h["transport"], "wifi")
+                self.assertTrue(h["keyboard_ready"])
+                self.assertTrue(h["h264_stream_ready"])
+            with urllib.request.urlopen(f"http://127.0.0.1:{vport}/api/screenshot?format=jpeg", timeout=5) as r:
+                self.assertEqual(r.status, 200)
+                self.assertEqual(r.read(), fake_png)
+            with urllib.request.urlopen(f"http://127.0.0.1:{vport}/api/mjpeg?fps=15", timeout=5) as r:
+                self.assertEqual(r.status, 200)
+                mjpeg_body = r.read()
+                self.assertIn(fake_jpg, mjpeg_body)
+
+            # RFC 6455 WebSocket /ws/h264 bridge verification (v1.1.0 IRH2 -> WS config JSON + binary Annex-B)
+            ws_sock, ws_hdr, expected_acc, leftover = _ws_connect(vport, "/ws/h264?fps=60&width=540")
+            try:
+                self.assertIn("101 Switching Protocols", ws_hdr)
+                self.assertIn(f"Sec-WebSocket-Accept: {expected_acc}", ws_hdr)
+                # Read combined stream from leftover + socket
+                raw_ws = bytearray(leftover)
+                while len(raw_ws) < 200:
+                    try:
+                        chunk = ws_sock.recv(4096)
+                        if not chunk:
+                            break
+                        raw_ws.extend(chunk)
+                    except socket.timeout:
+                        break
+                # Parse two WebSocket frames from raw_ws
+                frames = []
+                pos = 0
+                while pos + 2 <= len(raw_ws):
+                    op = raw_ws[pos] & 0x0F
+                    ln = raw_ws[pos + 1] & 0x7F
+                    pos += 2
+                    if ln == 126:
+                        ln = struct.unpack("!H", raw_ws[pos:pos + 2])[0]
+                        pos += 2
+                    elif ln == 127:
+                        ln = struct.unpack("!Q", raw_ws[pos:pos + 8])[0]
+                        pos += 8
+                    frames.append((op, bytes(raw_ws[pos:pos + ln])))
+                    pos += ln
+                self.assertGreaterEqual(len(frames), 2)
+                self.assertEqual(frames[0][0], 0x01)
+                cfg_msg = json.loads(frames[0][1].decode("utf-8"))
+                self.assertEqual(cfg_msg["type"], "config")
+                self.assertEqual(cfg_msg["width"], 540)
+                self.assertEqual(cfg_msg["height"], 1170)
+                self.assertEqual(cfg_msg["backend"], "render_server")
+                self.assertEqual(frames[1][0], 0x02)
+                self.assertEqual(frames[1][1][0], 1)
+                self.assertEqual(struct.unpack("!Q", frames[1][1][1:9])[0], 123456)
+                self.assertEqual(frames[1][1][9:], fake_annexb)
+            finally:
+                ws_sock.close()
+
+            # Backward-compatibility check: v1.0.3 agent returns 404 on /stream/h264 -> WS sends fallback=poll JSON
+            stream_state["enable_h264"] = False
+            ws_sock2, ws_hdr2, _, leftover2 = _ws_connect(vport, "/ws/h264?fps=60&width=540")
+            try:
+                self.assertIn("101 Switching Protocols", ws_hdr2)
+                raw2 = bytearray(leftover2)
+                while True:
+                    chunk = ws_sock2.recv(4096)
+                    if not chunk:
+                        break
+                    raw2.extend(chunk)
+                ln2 = raw2[1] & 0x7F
+                off2 = 2
+                if ln2 == 126:
+                    ln2 = struct.unpack("!H", raw2[2:4])[0]
+                    off2 = 4
+                err_msg = json.loads(raw2[off2:off2 + ln2].decode("utf-8"))
+                self.assertEqual(err_msg["type"], "error")
+                self.assertEqual(err_msg["status"], 404)
+                self.assertEqual(err_msg["fallback"], "poll")
+            finally:
+                ws_sock2.close()
+            stream_state["enable_h264"] = True
+
+            for path, payload in (
+                ("/api/tap", {"x": 100, "y": 200}),
+                ("/api/swipe", {"x1": 100, "y1": 500, "x2": 100, "y2": 200}),
+                ("/api/press", {"key": "home"}),
+                ("/api/key", {"key": "backspace"}),
+                ("/api/key", {"key": "v", "modifiers": ["cmd"]}),
+                ("/api/type", {"text": "你好 world", "method": "auto", "submit": True}),
+                ("/api/launch", {"bundle_id": "com.demo.app"}),
+                ("/api/terminate", {"bundle_id": "com.demo.app"}),
+            ):
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{vport}{path}",
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    self.assertTrue(json.loads(r.read().decode("utf-8"))["ok"])
+
+            for bad_path, bad_payload in (
+                ("/api/tap", {"x": "NaN", "y": 1}),
+                ("/api/press", {"key": "invalid_key"}),
+                ("/api/key", {}),
+                ("/api/type", {"text": 12345}),
+            ):
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{vport}{bad_path}",
+                    data=json.dumps(bad_payload).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(req, timeout=5)
+                self.assertEqual(ctx.exception.code, 400)
+
+            # 2. Verify ios_scrcpy.py argument builder and (on macOS) compiled native self-test
+            sc_spec = importlib.util.spec_from_file_location(
+                "ios_scrcpy_under_test", os.path.join(mcp_dir, "ios_scrcpy.py")
+            )
+            sc_mod = importlib.util.module_from_spec(sc_spec)
+            sc_spec.loader.exec_module(sc_mod)
+
+            built_args = sc_mod.build_app_args(
+                agent_url=agent_url,
+                device_name="iPhone13P",
+                mode="usb60",
+                always_on_top=True,
+                invert_scroll=True,
+                max_height=760,
+            )
+            self.assertEqual(
+                built_args,
+                [
+                    "--agent-url",
+                    agent_url,
+                    "--mode",
+                    "usb60",
+                    "--max-height",
+                    "760",
+                    "--device-name",
+                    "iPhone13P",
+                    "--always-on-top",
+                    "--invert-scroll",
+                ],
+            )
+
+            if platform.system() == "Darwin" and shutil.which("clang"):
+                proc = subprocess.run(
+                    [
+                        sys.executable,
+                        os.path.join(mcp_dir, "ios_scrcpy.py"),
+                        "--check",
+                        "--agent-url",
+                        agent_url,
+                        "--token",
+                        expected_token,
+                        "--json",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                self.assertEqual(proc.returncode, 0, f"ios_scrcpy --check failed: {proc.stdout}\n{proc.stderr}")
+                check_res = json.loads(proc.stdout)
+                self.assertTrue(check_res.get("ok"))
+                self.assertEqual(check_res.get("coord_math"), "pass")
+                self.assertEqual(check_res.get("rotation_math"), "pass")
+                self.assertEqual(check_res.get("keyboard_ime"), "enabled")
+                self.assertEqual(check_res.get("h264_native_decoder"), "AVSampleBufferDisplayLayer")
+                self.assertTrue(check_res.get("agent_ok"))
+                self.assertEqual(check_res.get("agent_version"), "1.2.0")
+
+            # 3. Verify cross-platform native C11+SDL2+FFmpeg binary (--engine native --check) when built/buildable
+            if sc_mod.find_native_binary():
+                nproc = subprocess.run(
+                    [
+                        sys.executable,
+                        os.path.join(mcp_dir, "ios_scrcpy.py"),
+                        "--engine",
+                        "native",
+                        "--check",
+                        "--agent-url",
+                        agent_url,
+                        "--token",
+                        expected_token,
+                        "--json",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                self.assertEqual(nproc.returncode, 0, f"ios_scrcpy --engine native --check failed: {nproc.stdout}\n{nproc.stderr}")
+                nres = json.loads(nproc.stdout)
+                self.assertTrue(nres.get("ok"))
+                self.assertEqual(nres.get("engine"), "sdl2_ffmpeg")
+                self.assertTrue(nres.get("ffmpeg_h264"))
+                self.assertTrue(nres.get("usbmux_direct"))
+                self.assertEqual(nres.get("rotation_math"), "pass")
+                self.assertEqual(nres.get("coord_math"), "pass")
+                self.assertEqual(nres.get("json_escape"), "pass")
+                self.assertTrue(nres.get("agent_ok"))
+                self.assertEqual(nres.get("agent_version"), "1.2.0")
+        finally:
+            if viewer_srv is not None:
+                viewer_srv.shutdown()
+                viewer_srv.server_close()
+            agent_srv.shutdown()
+            agent_srv.server_close()
+
+    def test_20_multi_device_fleet_usbmux_and_gui(self):
+        import http.server
+        import socket
+        import struct
+        import threading
+        import time
+        import urllib.request
+
+        mcp_dir = os.path.join(REPO_ROOT, "mcp_servers", "ios_re_mcp")
+        for rel in (
+            "usbmux.py",
+            "fleet.py",
+            "mobile_scrcpy_gui.py",
+        ):
+            self.assertTrue(os.path.isfile(os.path.join(mcp_dir, rel)), f"Missing multi-device file: {rel}")
+
+        ci_wf = os.path.join(REPO_ROOT, ".github", "workflows", "build-ios-scrcpy.yml")
+        self.assertTrue(os.path.isfile(ci_wf), "Missing GitHub Actions cross-platform build workflow")
+        wf_txt = read_text(ci_wf)
+        self.assertIn("windows-latest", wf_txt)
+        self.assertIn("ubuntu-latest", wf_txt)
+        self.assertIn("macos-latest", wf_txt)
+        self.assertIn("ios-scrcpy.exe", wf_txt)
+
+        if mcp_dir not in sys.path:
+            sys.path.insert(0, mcp_dir)
+        import fleet  # noqa: E402
+        import usbmux  # noqa: E402
+
+        # 1. Verify usbmuxd plist packet framing over a local loopback socketpair
+        s_cli, s_srv = socket.socketpair()
+        try:
+            usbmux._send_plist(s_cli, {"MessageType": "Connect", "DeviceID": 7, "PortNumber": socket.htons(8099)}, tag=42)
+            raw_hdr = s_srv.recv(16)
+            total_len, ver, msg_type, tag = struct.unpack("<IIII", raw_hdr)
+            self.assertEqual(ver, 1)
+            self.assertEqual(msg_type, 8)
+            self.assertEqual(tag, 42)
+            body = s_srv.recv(total_len - 16)
+            self.assertIn(b"Connect", body)
+            self.assertIn(b"PortNumber", body)
+            # Send reply back and verify _recv_plist
+            usbmux._send_plist(s_srv, {"MessageType": "Result", "Number": 0}, tag=42)
+            rep = usbmux._recv_plist(s_cli)
+            self.assertEqual(rep.get("MessageType"), "Result")
+            self.assertEqual(rep.get("Number"), 0)
+        finally:
+            s_cli.close()
+            s_srv.close()
+
+        # 2. Verify multi-device fleet registry migration, alias persistence, and grid tiling math
+        with tempfile.TemporaryDirectory() as td:
+            reg_path = os.path.join(td, "fleet.json")
+            leg_path = os.path.join(td, "wifi.json")
+            with open(leg_path, "w", encoding="utf-8") as f:
+                json.dump({"agent_url": "http://192.168.1.50:8099", "token": "tokA123", "wifi_ip": "192.168.1.50", "udid": "UDID-AAA"}, f)
+
+            reg = fleet.load_fleet_registry(path=reg_path, legacy_path=leg_path)
+            self.assertEqual(reg["schema_version"], 2)
+            self.assertIn("UDID-AAA", reg["devices"])
+
+            fleet.upsert_device(
+                {"id": "UDID-BBB", "platform": "ios", "udid": "UDID-BBB", "alias": "测试机2", "agent_url": "http://192.168.1.51:8099", "token": "tokB456"},
+                path=reg_path,
+                legacy_path=leg_path,
+            )
+            fleet.upsert_device(
+                {"id": "192.168.1.60:5555", "platform": "android", "serial": "192.168.1.60:5555", "alias": "Pixel-8"},
+                path=reg_path,
+                legacy_path=leg_path,
+            )
+            fleet.set_device_alias("UDID-AAA", "主力13Pro", path=reg_path, legacy_path=leg_path)
+            reg2 = fleet.load_fleet_registry(path=reg_path, legacy_path=leg_path)
+            self.assertEqual(reg2["devices"]["UDID-AAA"]["alias"], "主力13Pro")
+            self.assertEqual(reg2["devices"]["UDID-BBB"]["alias"], "测试机2")
+            self.assertEqual(reg2["devices"]["192.168.1.60:5555"]["platform"], "android")
+            self.assertTrue(fleet.remove_saved_device("UDID-BBB", path=reg_path, legacy_path=leg_path))
+            self.assertNotIn("UDID-BBB", fleet.load_fleet_registry(path=reg_path, legacy_path=leg_path)["devices"])
+
+            # Tiling positions must be 4 distinct non-overlapping rectangles
+            tiles = fleet.compute_tile_positions(4, screen_w=1920, screen_h=1080, win_w=390, win_h=820)
+            self.assertEqual(len(tiles), 4)
+            for i in range(len(tiles)):
+                for j in range(i + 1, len(tiles)):
+                    x1, y1, w1, h1 = tiles[i]
+                    x2, y2, w2, h2 = tiles[j]
+                    overlap = not (x1 + w1 <= x2 or x2 + w2 <= x1 or y1 + h1 <= y2 or y2 + h2 <= y1)
+                    self.assertFalse(overlap, f"Tiles {i} and {j} overlap: {tiles[i]} vs {tiles[j]}")
+
+            # 3. Verify SyncHubServer normalized cross-resolution broadcast + JSON macro record & replay
+            hits = {"A": [], "B": []}
+
+            def _make_mock_phone(tag):
+                class H(http.server.BaseHTTPRequestHandler):
+                    def log_message(self, fmt, *args):
+                        return
+
+                    def do_POST(self):
+                        ln = int(self.headers.get("Content-Length", "0") or "0")
+                        body = json.loads(self.rfile.read(ln).decode("utf-8")) if ln else {}
+                        hits[tag].append((self.path, body))
+                        resp = b'{"ok":true}'
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(resp)))
+                        self.end_headers()
+                        self.wfile.write(resp)
+
+                return H
+
+            srv_a = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _make_mock_phone("A"))
+            srv_b = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _make_mock_phone("B"))
+            threading.Thread(target=srv_a.serve_forever, daemon=True).start()
+            threading.Thread(target=srv_b.serve_forever, daemon=True).start()
+            fm = fleet.FleetManager(registry_path=reg_path, legacy_wifi_path=leg_path)
+            hub = fleet.SyncHubServer(fm)
+            try:
+                dev_a = {
+                    "id": "dev-A", "platform": "ios", "online": True,
+                    "agent_url": f"http://127.0.0.1:{srv_a.server_address[1]}",
+                    "token": "", "screen": {"width": 390, "height": 844, "scale": 3.0},
+                }
+                dev_b = {
+                    "id": "dev-B", "platform": "ios", "online": True,
+                    "agent_url": f"http://127.0.0.1:{srv_b.server_address[1]}",
+                    "token": "", "screen": {"width": 430, "height": 932, "scale": 3.0},
+                }
+                hub.configure_sync(enabled=True, master_id="dev-A", followers=[dev_a, dev_b])
+                hub.start_macro()
+
+                for ev in (
+                    {"action": "tap", "nx": 0.5, "ny": 0.5, "duration": 0.05},
+                    {"action": "type", "text": "hello同步", "method": "auto"},
+                ):
+                    req = urllib.request.Request(
+                        hub.url,
+                        data=json.dumps(ev).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=4) as r:
+                        self.assertEqual(r.status, 200)
+
+                deadline = time.time() + 4.0
+                while len(hits["B"]) < 2 and time.time() < deadline:
+                    time.sleep(0.05)
+
+                # Master A must NOT be echoed; follower B must get resolution-scaled tap (215, 466) + type
+                self.assertEqual(len(hits["A"]), 0)
+                self.assertEqual(len(hits["B"]), 2)
+                b_by_path = {p: body for p, body in hits["B"]}
+                self.assertAlmostEqual(b_by_path["/tap"]["x"], 215.0, delta=1.0)
+                self.assertAlmostEqual(b_by_path["/tap"]["y"], 466.0, delta=1.0)
+                self.assertEqual(b_by_path["/type"]["text"], "hello同步")
+
+                macro_path = os.path.join(td, "macro.json")
+                ev_list = hub.stop_macro(save_path=macro_path)
+                self.assertEqual(len(ev_list), 2)
+                self.assertTrue(os.path.isfile(macro_path))
+
+                # Replay macro to BOTH devices
+                rep_res = hub.replay_macro(macro_path, [dev_a, dev_b], speed=2.0)
+                self.assertTrue(rep_res["ok"])
+                self.assertEqual(len(hits["A"]), 2)
+                self.assertEqual(len(hits["B"]), 4)
+            finally:
+                hub.close()
+                fm.cleanup()
+                srv_a.shutdown()
+                srv_a.server_close()
+                srv_b.shutdown()
+                srv_b.server_close()
+
+        # 4. Verify GUI headless self-check (runs cleanly when Qt binding is installed)
+        gui_proc = subprocess.run(
+            [sys.executable, os.path.join(mcp_dir, "mobile_scrcpy_gui.py"), "--check", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        gui_res = json.loads(gui_proc.stdout)
+        self.assertIn("sync_hub_port", gui_res)
+        self.assertEqual(len(gui_res["tile_sample_4"]), 4)
+        if gui_res.get("qt_binding"):
+            self.assertEqual(gui_proc.returncode, 0)
+            self.assertTrue(gui_res["ok"])
 
 
 if __name__ == "__main__":

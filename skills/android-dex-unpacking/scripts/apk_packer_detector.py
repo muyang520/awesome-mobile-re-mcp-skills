@@ -146,10 +146,39 @@ def inspect_apk(apk_path):
                     })
 
             hermes_bytecode = False
+            hermes_version = None
+            unity_metadata_info = None
+            engine_artifacts = {}
             if "assets/index.android.bundle" in names:
                 with zf.open("assets/index.android.bundle") as bf:
-                    bundle_head = bf.read(8)
-                hermes_bytecode = bundle_head == b"\xc6\x1f\xbc\x03\xc1\x03\x19\x1f"
+                    bundle_head = bf.read(16)
+                hermes_bytecode = len(bundle_head) >= 8 and bundle_head[:8] == b"\xc6\x1f\xbc\x03\xc1\x03\x19\x1f"
+                if hermes_bytecode and len(bundle_head) >= 12:
+                    hermes_version = struct.unpack_from("<I", bundle_head, 8)[0]
+                    engine_artifacts["hermes_bytecode"] = {
+                        "entry": "assets/index.android.bundle",
+                        "hbc_version": hermes_version,
+                    }
+
+            meta_entries = [n for n in names if n.lower().endswith("global-metadata.dat")]
+            if meta_entries:
+                meta_entry = meta_entries[0]
+                with zf.open(meta_entry) as mf:
+                    mhead = mf.read(12)
+                std_magic = len(mhead) >= 4 and mhead[:4] == b"\xaf\x1b\xb1\xfa"
+                meta_ver = struct.unpack_from("<I", mhead, 4)[0] if std_magic and len(mhead) >= 8 else None
+                unity_metadata_info = {
+                    "entry": meta_entry,
+                    "standard_magic": std_magic,
+                    "metadata_version": meta_ver,
+                    "likely_encrypted": not std_magic,
+                }
+                engine_artifacts["unity_global_metadata"] = unity_metadata_info
+
+            data_db_is_sqlite = False
+            if "assets/data.db" in names:
+                with zf.open("assets/data.db") as dbf:
+                    data_db_is_sqlite = dbf.read(16) == b"SQLite format 3\x00"
     except zipfile.BadZipFile as exc:
         raise TriageError("INVALID_APK_ZIP", f"Not a valid ZIP/APK archive ({exc}): {apk_path}", exit_code=3)
     except (OSError, RuntimeError, zlib_err()) as exc:
@@ -158,6 +187,9 @@ def inspect_apk(apk_path):
     matched_packers = {}
     for packer, needles in PACKER_SIGNATURES.items():
         hits = [n for n in names if any(nd in n for nd in needles)]
+        if packer.startswith("NetEase Yidun") and hits == ["assets/data.db"] and data_db_is_sqlite:
+            # Avoid false positive on normal apps bundling a plain SQLite database at assets/data.db
+            hits = []
         if hits:
             matched_packers[packer] = hits[:5]
 
@@ -188,9 +220,24 @@ def inspect_apk(apk_path):
     if "Flutter" in matched_frameworks:
         recommendations.append("FLUTTER DETECTED: Activate `flutter-https-capture` skill and inspect `libapp.so` with `blutter`.")
     if "Unity IL2CPP" in matched_frameworks:
-        recommendations.append("UNITY IL2CPP DETECTED: Activate `il2cpp-hermes-miniapp` skill (run Il2CppDumper on libil2cpp.so + global-metadata.dat).")
+        if unity_metadata_info and unity_metadata_info.get("likely_encrypted"):
+            recommendations.append(
+                "UNITY IL2CPP WITH ENCRYPTED METADATA DETECTED: `global-metadata.dat` lacks AF 1B B1 FA magic; "
+                "use `il2cpp-hermes-miniapp` (`frida-il2cpp-bridge`) instead of static Il2CppDumper."
+            )
+        else:
+            recommendations.append("UNITY IL2CPP DETECTED: Activate `il2cpp-hermes-miniapp` skill (run Il2CppDumper on libil2cpp.so + global-metadata.dat).")
     if "React Native Hermes Bytecode (.hbc)" in matched_frameworks:
-        recommendations.append("HERMES BYTECODE DETECTED: Activate `il2cpp-hermes-miniapp` skill (`hermes-dec` / `hbctool`).")
+        ver_str = f" (HBC v{hermes_version})" if hermes_version is not None else ""
+        recommendations.append(f"HERMES BYTECODE DETECTED{ver_str}: Activate `il2cpp-hermes-miniapp` skill (`hermes-dec` / `hbctool`).")
+    elif "React Native" in matched_frameworks:
+        recommendations.append("REACT NATIVE DETECTED: Inspect `assets/index.android.bundle` with `engine_artifact_triage.py` (`il2cpp-hermes-miniapp`).")
+    if "UniApp / DCloud" in matched_frameworks:
+        recommendations.append("UNIAPP / DCLOUD DETECTED: Activate `il2cpp-hermes-miniapp` and inspect `assets/apps/__UNI__*/www/app-service.js`.")
+    if "Cronet / BoringSSL Custom Stack" in matched_frameworks:
+        recommendations.append("CUSTOM CRONET / BORINGSSL DETECTED: Hook BoringSSL verify callbacks (`android-frida-hook` / `flutter-https-capture`) instead of Java TrustManager.")
+    if "Xamarin / .NET MAUI" in matched_frameworks:
+        recommendations.append("XAMARIN / .NET MAUI DETECTED: Inspect managed `.dll` / `assemblies/blobs.bin` via `dnSpy-MCP` or `ilspy-mcp-server`.")
     if any("V2" in s or "V3" in s for s in schemes):
         recommendations.append("APK Signature V2/V3 present: Repackaging without bypassing signature verification may trigger tamper checks.")
 
@@ -205,6 +252,7 @@ def inspect_apk(apk_path):
         "stub_dex_suspect": stub_dex_suspect,
         "detected_packers": matched_packers,
         "detected_frameworks": matched_frameworks,
+        "engine_artifacts": engine_artifacts,
         "recommendations": recommendations,
     }
 

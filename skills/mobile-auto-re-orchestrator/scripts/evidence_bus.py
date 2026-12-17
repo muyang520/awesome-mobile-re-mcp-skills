@@ -282,7 +282,9 @@ def command_append(args):
     events = read_events(layout)
     event_number = next_event_number(events)
     event_id = "evt-{:06d}".format(event_number)
-    correlation_id = args.correlation_id or case["case_id"]
+    correlation_id = (args.correlation_id or "").strip()
+    if not correlation_id:
+        raise EvidenceError("correlation_id cannot be empty or whitespace", "missing_correlation_id")
     data = parse_data_values(args.data, args.data_json)
 
     file_record = None
@@ -558,6 +560,82 @@ def command_list(args):
     }
 
 
+def command_report(args):
+    layout, case = ensure_case(args.root)
+    validation = validate_case(args.root)
+    events = read_events(layout)
+    if args.correlation_id:
+        cid_filter = args.correlation_id.strip()
+        events = [e for e in events if event_correlation_id(e) == cid_filter]
+
+    status = "COMPLETE" if validation["complete"] else "INCOMPLETE"
+    grouped = {stage: [] for stage in REQUIRED_STAGES}
+    for ev in events:
+        st = ev.get("stage")
+        if st in grouped:
+            grouped[st].append(ev)
+
+    payload = {
+        "ok": validation["complete"],
+        "status": status,
+        "case_id": case.get("case_id"),
+        "scope": case.get("scope"),
+        "target": case.get("target"),
+        "verified_correlation_ids": validation["verified_correlation_ids"],
+        "incomplete_correlations": validation["incomplete_correlations"],
+        "missing_stages": validation["missing_stages"],
+        "errors": validation["errors"],
+        "stages": {
+            st: [
+                {
+                    "event_id": ev.get("event_id"),
+                    "correlation_id": ev.get("correlation_id"),
+                    "kind": ev.get("kind"),
+                    "summary": ev.get("summary"),
+                    "data": ev.get("data"),
+                    "file": ev.get("file"),
+                }
+                for ev in evs
+            ]
+            for st, evs in grouped.items()
+        },
+    }
+    exit_code = 0 if validation["complete"] else 1
+    if args.format == "markdown":
+        lines = [
+            f"# Mobile RE Evidence Report — `{case.get('case_id')}` ({status})",
+            "",
+            f"- **Scope**: `{case.get('scope') or 'unspecified'}`",
+        ]
+        target = case.get("target") or {}
+        if target:
+            lines.append(
+                f"- **Target Artifact**: `{target.get('name')}` (SHA-256: `{target.get('sha256')}`, {target.get('size')} bytes)"
+            )
+        lines.append(f"- **Verified Correlations**: `{', '.join(validation['verified_correlation_ids']) or 'none'}`")
+        if validation["missing_stages"]:
+            lines.append(f"- **Missing Stages**: `{', '.join(validation['missing_stages'])}`")
+        if validation["incomplete_correlations"]:
+            lines.append(f"- **Incomplete Correlations**: `{json.dumps(validation['incomplete_correlations'], ensure_ascii=False)}`")
+        if validation["errors"]:
+            lines.append(f"- **Integrity Errors**: `{len(validation['errors'])}`")
+        lines.append("")
+        for st in REQUIRED_STAGES:
+            lines.append(f"## Stage: `{st}` ({len(grouped[st])} event(s))")
+            if not grouped[st]:
+                lines.append("- *(missing)*")
+            for ev in grouped[st]:
+                file_info = ev.get("file") or {}
+                file_tag = f" | file=`{file_info.get('path')}` sha256=`{str(file_info.get('sha256', ''))[:12]}...`" if file_info else ""
+                data_tag = f" | data={json.dumps(ev.get('data'), ensure_ascii=False)}" if ev.get("data") else ""
+                lines.append(
+                    f"- `{ev.get('event_id')}` [`{ev.get('correlation_id')}`] `{ev.get('kind')}`: {ev.get('summary') or '-'}{file_tag}{data_tag}"
+                )
+            lines.append("")
+        return {"_raw_text": "\n".join(lines)}, exit_code
+    return payload, exit_code
+
+
 def print_json(value):
     print(json.dumps(value, ensure_ascii=False, indent=2))
 
@@ -607,6 +685,12 @@ def build_parser():
     list_parser.add_argument("--correlation-id", help="Filter by correlation identity")
     list_parser.add_argument("--stage", choices=REQUIRED_STAGES, help="Filter by stage")
     list_parser.set_defaults(handler=command_list)
+
+    report_parser = subparsers.add_parser("report", help="Render an evidence-backed report summary")
+    report_parser.add_argument("--root", required=True, help="Evidence directory")
+    report_parser.add_argument("--correlation-id", help="Filter by correlation identity")
+    report_parser.add_argument("--format", choices=("json", "markdown"), default="json", help="Report output format")
+    report_parser.set_defaults(handler=command_report)
     return parser
 
 
@@ -618,7 +702,10 @@ def main(argv=None):
         output = args.handler(args)
         if isinstance(output, tuple):
             value, code = output
-            print_json(value)
+            if isinstance(value, dict) and "_raw_text" in value:
+                print(value["_raw_text"])
+            else:
+                print_json(value)
             return code
         print_json(output)
         return 0
