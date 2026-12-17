@@ -175,7 +175,8 @@ jobs:
         run: |
           set -euo pipefail
           python3.9 -m venv /tmp/pyi-venv
-          /tmp/pyi-venv/bin/python -m pip install --upgrade pip pyinstaller "PySide6==6.8.3"
+          /tmp/pyi-venv/bin/python -m pip install --no-cache-dir --upgrade pip
+          /tmp/pyi-venv/bin/python -m pip install --no-cache-dir pyinstaller "PySide6==6.8.3"
           /tmp/pyi-venv/bin/python mcp_servers/ios_re_mcp/package_standalone.py \
             --onefile \
             --native-dll-dir mcp_servers/ios_re_mcp/ios_scrcpy_native/dist/ios-scrcpy-linux-x64 \
