@@ -2450,6 +2450,56 @@ class TestRepositoryV22(unittest.TestCase):
             self.assertEqual(reg2["devices"]["192.168.1.60:5555"]["platform"], "android")
             self.assertTrue(fleet.remove_saved_device("UDID-BBB", path=reg_path, legacy_path=leg_path))
             self.assertNotIn("UDID-BBB", fleet.load_fleet_registry(path=reg_path, legacy_path=leg_path)["devices"])
+            # Removing the LAST iOS device must also remove legacy ~/.ios_re_wifi.json so it never re-imports!
+            self.assertTrue(fleet.remove_saved_device("UDID-AAA", path=reg_path, legacy_path=leg_path))
+            self.assertFalse(os.path.isfile(leg_path), "Legacy wifi.json must be deleted when last iOS device is removed")
+            self.assertNotIn("UDID-AAA", fleet.load_fleet_registry(path=reg_path, legacy_path=leg_path)["devices"])
+
+            # Verify update_device_wifi replaces stale iOS IP in-place without duplicates
+            class _HealthH(http.server.BaseHTTPRequestHandler):
+                def log_message(self, fmt, *args):
+                    return
+                def do_GET(self):
+                    body = json.dumps({"ok": True, "agent": "ios-re-agent", "model_identifier": "iPhone10,2", "ios_version": "16.3.1", "device_name": "iPhone"}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+
+            h_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _HealthH)
+            threading.Thread(target=h_srv.serve_forever, daemon=True).start()
+            try:
+                fleet.upsert_device(
+                    {"id": "wifi-192.168.0.201", "platform": "ios", "alias": "iPhone 8 Plus", "agent_url": "http://192.168.0.201:8099", "wifi_ip": "192.168.0.201", "wifi_port": 8099, "token": "tok1"},
+                    path=reg_path,
+                    legacy_path=leg_path,
+                )
+                fm_upd = fleet.FleetManager(registry_path=reg_path, legacy_wifi_path=leg_path)
+                try:
+                    new_port = h_srv.server_address[1]
+                    upd = fm_upd.update_device_wifi(
+                        {"id": "wifi-192.168.0.201", "platform": "ios", "agent_url": "http://192.168.0.201:8099", "wifi_ip": "192.168.0.201", "wifi_port": 8099, "alias": "iPhone 8 Plus", "token": "tok1"},
+                        f"127.0.0.1:{new_port}",
+                        token="",
+                        alias="iPhone 8 Plus 改IP",
+                    )
+                    self.assertTrue(upd["ok"], upd)
+                    reg_after = fleet.load_fleet_registry(path=reg_path, legacy_path=leg_path)
+                    self.assertNotIn("wifi-192.168.0.201", reg_after["devices"])
+                    new_id = upd["device"]["id"]
+                    self.assertIn(new_id, reg_after["devices"])
+                    self.assertEqual(reg_after["devices"][new_id]["alias"], "iPhone 8 Plus 改IP")
+                    self.assertEqual(reg_after["devices"][new_id]["agent_url"], f"http://127.0.0.1:{new_port}")
+                    # Removing it via FleetManager.remove_device must also clear legacy wifi.json
+                    rm_res = fm_upd.remove_device(reg_after["devices"][new_id])
+                    self.assertTrue(rm_res["ok"])
+                    self.assertFalse(os.path.isfile(leg_path))
+                finally:
+                    fm_upd.cleanup()
+            finally:
+                h_srv.shutdown()
+                h_srv.server_close()
 
             # Tiling positions must be 4 distinct non-overlapping rectangles
             tiles = fleet.compute_tile_positions(4, screen_w=1920, screen_h=1080, win_w=390, win_h=820)

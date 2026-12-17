@@ -114,6 +114,7 @@ def save_fleet_registry(reg, path=FLEET_REGISTRY_PATH, legacy_path=LEGACY_WIFI_P
         def_id = reg.get("default_ios") or ""
         dev = reg.get("devices", {}).get(def_id)
         if not dev or dev.get("platform") != "ios" or not dev.get("agent_url"):
+            dev = None
             for d in reg.get("devices", {}).values():
                 if d.get("platform") == "ios" and d.get("agent_url"):
                     dev = d
@@ -131,6 +132,12 @@ def save_fleet_registry(reg, path=FLEET_REGISTRY_PATH, legacy_path=LEGACY_WIFI_P
                 },
                 mode=0o600,
             )
+        elif os.path.isfile(legacy_path):
+            # Prevent deleted last iOS Wi-Fi device from being re-imported on next refresh!
+            try:
+                os.remove(legacy_path)
+            except OSError:
+                pass
 
 
 def upsert_device(entry, path=FLEET_REGISTRY_PATH, legacy_path=LEGACY_WIFI_PATH):
@@ -159,10 +166,30 @@ def set_device_alias(device_id, alias, path=FLEET_REGISTRY_PATH, legacy_path=LEG
     return reg["devices"][device_id]
 
 
-def remove_saved_device(device_id, path=FLEET_REGISTRY_PATH, legacy_path=LEGACY_WIFI_PATH):
+def remove_saved_device(device_id, path=FLEET_REGISTRY_PATH, legacy_path=LEGACY_WIFI_PATH, extra_match=None):
     reg = load_fleet_registry(path=path, legacy_path=legacy_path)
     removed = reg["devices"].pop(device_id, None) is not None
-    if reg.get("default_ios") == device_id:
+    if not removed and isinstance(extra_match, dict):
+        # Match by agent_url / serial / udid / wifi_ip in case a legacy entry was imported under another key
+        m_url = str(extra_match.get("agent_url") or extra_match.get("wifi_url") or "").rstrip("/")
+        m_udid = str(extra_match.get("udid") or "").strip()
+        m_ser = str(extra_match.get("serial") or "").strip()
+        m_ip = str(extra_match.get("wifi_ip") or "").strip()
+        m_plat = str(extra_match.get("platform") or "").strip()
+        for k in list(reg["devices"].keys()):
+            d = reg["devices"][k]
+            if m_plat and d.get("platform") and d.get("platform") != m_plat:
+                continue
+            d_url = str(d.get("agent_url") or "").rstrip("/")
+            if (
+                (m_url and d_url == m_url)
+                or (m_udid and d.get("udid") == m_udid)
+                or (m_ser and d.get("serial") == m_ser)
+                or (m_ip and d.get("wifi_ip") == m_ip)
+            ):
+                reg["devices"].pop(k, None)
+                removed = True
+    if reg.get("default_ios") == device_id or reg.get("default_ios") not in reg["devices"]:
         reg["default_ios"] = ""
     save_fleet_registry(reg, path=path, legacy_path=legacy_path)
     return removed
@@ -605,6 +632,172 @@ class FleetManager:
             legacy_path=self.legacy_wifi_path,
         )
         return {"ok": True, "device": entry, "output": out}
+
+    @staticmethod
+    def _parse_host_port(raw_addr, default_port):
+        raw = str(raw_addr or "").strip()
+        if not raw:
+            return "", int(default_port), "IP 地址不能为空"
+        if raw.startswith(("http://", "https://")):
+            sp = urllib.parse.urlsplit(raw)
+            host = (sp.hostname or "").strip()
+            try:
+                parsed_port = int(sp.port) if sp.port is not None else int(default_port)
+            except ValueError:
+                return "", int(default_port), f"无效端口号: {raw}"
+        elif ":" in raw:
+            h_part, p_part = raw.rsplit(":", 1)
+            host = h_part.strip()
+            p_str = p_part.strip()
+            if not p_str.isdigit():
+                return "", int(default_port), f"无效端口号: {p_str}"
+            parsed_port = int(p_str)
+        else:
+            host = raw
+            parsed_port = int(default_port)
+        if not host:
+            return "", int(default_port), "IP 地址不能为空"
+        if not (1 <= parsed_port <= 65535):
+            return "", int(default_port), f"端口超出有效范围 (1-65535): {parsed_port}"
+        return host, parsed_port, ""
+
+    def remove_device(self, device):
+        """Remove a device from saved fleet/legacy registries and disconnect Android Wi-Fi ADB if active."""
+        dev = device if isinstance(device, dict) else {"id": str(device)}
+        did = str(dev.get("id") or "")
+        removed_saved = remove_saved_device(
+            did,
+            path=self.registry_path,
+            legacy_path=self.legacy_wifi_path,
+            extra_match=dev,
+        )
+        disconnected_adb = False
+        if dev.get("platform") == "android":
+            serial = str(dev.get("serial") or did).strip()
+            if (":" in serial and not serial.startswith("emulator-")) or (dev.get("transport") == "wifi" and dev.get("wifi_ip")):
+                target = serial if ":" in serial else f"{dev['wifi_ip']}:{int(dev.get('wifi_port') or 5555)}"
+                adb = shutil.which("adb")
+                if adb:
+                    r = _run_cmd([adb, "disconnect", target], timeout=5)
+                    disconnected_adb = bool(r["ok"])
+        usb_still_attached = bool(dev.get("usb_connected")) or (
+            dev.get("transport") == "usb" and bool(dev.get("online"))
+        )
+        return {
+            "ok": True,
+            "id": did,
+            "removed_saved": removed_saved,
+            "disconnected_adb": disconnected_adb,
+            "usb_still_attached": usb_still_attached,
+        }
+
+    def update_device_wifi(self, old_device, new_ip, token=None, port=None, alias=None):
+        """Update an existing iOS or Android device's Wi-Fi IP/port/token/alias and reconnect immediately."""
+        dev = old_device if isinstance(old_device, dict) else {"id": str(old_device)}
+        old_id = str(dev.get("id") or "")
+        plat = str(dev.get("platform") or "ios")
+        new_alias = str(dev.get("alias") or "").strip() if alias is None else str(alias).strip()
+
+        if plat == "ios":
+            def_port = int(port or dev.get("wifi_port") or 8099)
+            host, parsed_port, perr = self._parse_host_port(new_ip, def_port)
+            if perr:
+                return {"ok": False, "error": perr}
+            clean_tok = str(dev.get("token") or "").strip() if token is None else str(token).strip()
+            url = f"http://{host}:{parsed_port}"
+            headers = {"X-Auth-Token": clean_tok} if clean_tok else None
+            resp = _http_json(f"{url}/health", timeout=3.0, headers=headers)
+            health = (
+                resp.get("json")
+                if (resp.get("ok") and isinstance(resp.get("json"), dict) and resp["json"].get("agent") in ("ios-re-agent", "mu_ios_agent"))
+                else None
+            )
+            if not health:
+                if resp.get("status") in (401, 403) and not clean_tok:
+                    return {"ok": False, "error": f"{url} 开启了无线鉴权 (HTTP {resp['status']})，请填写配对生成的 X-Auth-Token"}
+                return {"ok": False, "error": f"无法连接 {url}/health（请确认新 IP、端口 {parsed_port} 及 X-Auth-Token）"}
+
+            model_id = health.get("model_identifier") or dev.get("model") or "iPhone"
+            model_pretty = IOS_MODEL_NAMES.get(model_id, model_id)
+            keep_udid = old_id if APPLE_UDID_RE.match(old_id) else str(dev.get("udid") or "")
+            if keep_udid and APPLE_UDID_RE.match(keep_udid):
+                new_id = keep_udid
+            else:
+                new_id = f"wifi-{host}" if parsed_port == 8099 else f"wifi-{host}-{parsed_port}"
+
+            reg = load_fleet_registry(path=self.registry_path, legacy_path=self.legacy_wifi_path)
+            was_default = (reg.get("default_ios") == old_id) or (not reg.get("default_ios"))
+            if old_id and old_id != new_id:
+                reg["devices"].pop(old_id, None)
+            # Also clean any stale entry pointing to the exact old agent_url
+            old_url = str(dev.get("agent_url") or dev.get("wifi_url") or "").rstrip("/")
+            if old_url and old_url != url:
+                for k in list(reg["devices"].keys()):
+                    if k != new_id and str(reg["devices"][k].get("agent_url") or "").rstrip("/") == old_url:
+                        reg["devices"].pop(k, None)
+
+            entry = {
+                "id": new_id,
+                "platform": "ios",
+                "udid": keep_udid if APPLE_UDID_RE.match(keep_udid) else "",
+                "alias": new_alias,
+                "name": model_pretty if model_pretty != "iPhone" else (health.get("device_name") or dev.get("name") or model_pretty),
+                "model": model_pretty,
+                "ios_version": health.get("ios_version") or dev.get("ios_version") or "",
+                "jb_scheme": health.get("jb_scheme") or dev.get("jb_scheme") or "",
+                "agent_url": url,
+                "wifi_ip": host,
+                "wifi_port": parsed_port,
+                "token": clean_tok,
+            }
+            reg["devices"][new_id] = entry
+            if was_default:
+                reg["default_ios"] = new_id
+            save_fleet_registry(reg, path=self.registry_path, legacy_path=self.legacy_wifi_path)
+            return {"ok": True, "old_id": old_id, "device": entry, "health": health}
+
+        # Android Wi-Fi update & reconnect
+        adb = shutil.which("adb")
+        if not adb:
+            return {"ok": False, "error": "adb not found in PATH"}
+        def_port = int(port or dev.get("wifi_port") or 5555)
+        host, parsed_port, perr = self._parse_host_port(new_ip, def_port)
+        if perr:
+            return {"ok": False, "error": perr}
+        target = f"{host}:{parsed_port}"
+        res = _run_cmd([adb, "connect", target], timeout=8)
+        out = (res["stdout"] + " " + res["stderr"]).strip()
+        if not res["ok"] or ("connected" not in out.lower() and "already" not in out.lower()):
+            return {"ok": False, "error": out or f"adb connect {target} 失败（请确认手机与电脑同网段且已开启 adb tcpip {parsed_port}）"}
+
+        old_serial = str(dev.get("serial") or old_id).strip()
+        if old_serial and old_serial != target and ":" in old_serial and not old_serial.startswith("emulator-"):
+            _run_cmd([adb, "disconnect", old_serial], timeout=5)
+
+        model_r = _run_cmd([adb, "-s", target, "shell", "getprop", "ro.product.model"], timeout=4)
+        mkt_r = _run_cmd([adb, "-s", target, "shell", "getprop", "ro.product.marketname"], timeout=4)
+        ver_r = _run_cmd([adb, "-s", target, "shell", "getprop", "ro.build.version.release"], timeout=4)
+        model = model_r["stdout"].strip() if model_r["ok"] and model_r["stdout"].strip() else (dev.get("model") or target)
+        mkt = mkt_r["stdout"].strip() if mkt_r["ok"] and mkt_r["stdout"].strip() else ""
+        ver = ver_r["stdout"].strip() if ver_r["ok"] else ""
+
+        reg = load_fleet_registry(path=self.registry_path, legacy_path=self.legacy_wifi_path)
+        if old_id and old_id != target and ":" in old_id:
+            reg["devices"].pop(old_id, None)
+        entry = {
+            "id": target,
+            "platform": "android",
+            "serial": target,
+            "alias": new_alias,
+            "name": mkt or model,
+            "model": model,
+            "os_version": f"Android {ver}" if ver else (dev.get("os_version") or "Android"),
+            "wifi_ip": host,
+            "wifi_port": parsed_port,
+        }
+        reg["devices"][target] = entry
+        save_fleet_registry(reg, path=self.registry_path, legacy_path=self.legacy_wifi_path)
+        return {"ok": True, "old_id": old_id, "device": entry, "output": out}
 
     def ios_api_post(self, device, path, payload, timeout=6.0):
         url = device.get("agent_url") or device.get("wifi_url") or ""

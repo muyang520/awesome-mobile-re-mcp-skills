@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import urllib.parse
 import webbrowser
 
 SCRIPT_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
@@ -763,9 +764,164 @@ if QT_BINDING is not None:
             self.accept()
 
 
+    class ClickableDeviceCard(QtWidgets.QFrame):
+        """Device row card supporting double-click to open Wi-Fi connection options."""
+
+        doubleClicked = QtSignal()
+
+        def mouseDoubleClickEvent(self, event):
+            left_btn = _qt_enum(QtCore.Qt, "MouseButton", "LeftButton")
+            if event.button() == left_btn:
+                pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+                w = self.childAt(pos)
+                while w is not None and w is not self:
+                    if isinstance(w, (QtWidgets.QAbstractButton, QtWidgets.QCheckBox)):
+                        super().mouseDoubleClickEvent(event)
+                        return
+                    w = w.parentWidget()
+                self.doubleClicked.emit()
+                event.accept()
+                return
+            super().mouseDoubleClickEvent(event)
+
+
+    class EditDeviceDialog(QtWidgets.QDialog):
+        """Clean Apple modal dialog to edit a device's Wi-Fi IP/port/token/alias and reconnect."""
+
+        def __init__(self, dev, parent=None, initial_ip=None, initial_token=None, initial_alias=None):
+            super().__init__(parent)
+            self._dev = dev
+            is_ios = dev.get("platform") == "ios"
+            base_name = dev.get("name") or dev.get("model") or dev.get("id", "")[:14]
+            self.setWindowTitle(f"设备连接选项 · {base_name}")
+            self.setFixedWidth(420)
+            self.result_payload = None
+            self.request_remove = False
+
+            lay = QtWidgets.QVBoxLayout(self)
+            lay.setContentsMargins(18, 16, 18, 16)
+            lay.setSpacing(12)
+
+            hdr = QtWidgets.QHBoxLayout()
+            hdr.setSpacing(8)
+            badge = QtWidgets.QLabel("iOS" if is_ios else "Android")
+            badge.setObjectName("IosBadge" if is_ios else "AndroidBadge")
+            badge.setFixedWidth(56)
+            badge.setAlignment(_qt_enum(QtCore.Qt, "AlignmentFlag", "AlignCenter"))
+            hdr.addWidget(badge)
+
+            lbl = QtWidgets.QLabel(f"{base_name} · 修改 Wi-Fi 地址并重连")
+            lbl.setObjectName("CardTitle")
+            hdr.addWidget(lbl, 1)
+            lay.addLayout(hdr)
+
+            # Determine prefilled ip:port
+            cur_addr = ""
+            if initial_ip is not None:
+                cur_addr = str(initial_ip).strip()
+            else:
+                def_port = 8099 if is_ios else 5555
+                wip = str(dev.get("wifi_ip") or "").strip()
+                wport = int(dev.get("wifi_port") or def_port)
+                if wip:
+                    cur_addr = f"{wip}:{wport}"
+                else:
+                    for ukey in ("wifi_url", "agent_url"):
+                        u = str(dev.get(ukey) or "").strip()
+                        if u and "127.0.0.1" not in u:
+                            sp = urllib.parse.urlsplit(u)
+                            if sp.hostname:
+                                cur_addr = f"{sp.hostname}:{sp.port or def_port}"
+                                break
+                    if not cur_addr and not is_ios:
+                        ser = str(dev.get("serial") or "").strip()
+                        if ":" in ser and not ser.startswith("emulator-"):
+                            cur_addr = ser
+
+            lbl_ip = QtWidgets.QLabel("Wi-Fi 地址（IP 或 IP:端口）")
+            lbl_ip.setObjectName("SecLabel")
+            lay.addWidget(lbl_ip)
+
+            self.edit_ip = QtWidgets.QLineEdit(cur_addr)
+            self.edit_ip.setPlaceholderText(
+                "例如 192.168.0.201:8099（默认端口 8099）" if is_ios else "例如 192.168.0.114:5555（默认端口 5555）"
+            )
+            self.edit_ip.returnPressed.connect(self._on_submit)
+            lay.addWidget(self.edit_ip)
+
+            self.edit_tok = QtWidgets.QLineEdit(
+                str(dev.get("token") or "") if initial_token is None else str(initial_token)
+            )
+            self.edit_tok.setPlaceholderText("X-Auth-Token（手机直连 Wi-Fi 必填，局域网转发可留空）")
+            self.edit_tok.returnPressed.connect(self._on_submit)
+            if is_ios:
+                lbl_tok = QtWidgets.QLabel("X-Auth-Token（可选）")
+                lbl_tok.setObjectName("SecLabel")
+                lay.addWidget(lbl_tok)
+                lay.addWidget(self.edit_tok)
+            else:
+                self.edit_tok.setVisible(False)
+
+            lbl_alias = QtWidgets.QLabel("设备备注（可选，留空清除）")
+            lbl_alias.setObjectName("SecLabel")
+            lay.addWidget(lbl_alias)
+
+            self.edit_alias = QtWidgets.QLineEdit(
+                str(dev.get("alias") or "") if initial_alias is None else str(initial_alias)
+            )
+            self.edit_alias.setPlaceholderText("设备备注名（可选）")
+            self.edit_alias.returnPressed.connect(self._on_submit)
+            lay.addWidget(self.edit_alias)
+
+            note = QtWidgets.QLabel(
+                "手机重启或切网导致局域网 IP 变化时，直接修改上方地址并点击「保存并重连」，旧地址记录会自动替换。"
+            )
+            note.setObjectName("HintLabel")
+            note.setWordWrap(True)
+            lay.addWidget(note)
+
+            btn_row = QtWidgets.QHBoxLayout()
+            btn_rm = QtWidgets.QPushButton("移除设备")
+            btn_rm.setObjectName("DangerBtn")
+            btn_rm.clicked.connect(self._on_remove)
+            btn_row.addWidget(btn_rm)
+
+            btn_row.addStretch(1)
+            btn_cancel = QtWidgets.QPushButton("取消")
+            btn_cancel.clicked.connect(self.reject)
+            btn_ok = QtWidgets.QPushButton("保存并重连")
+            btn_ok.setObjectName("PrimaryBtn")
+            btn_ok.setDefault(True)
+            btn_ok.clicked.connect(self._on_submit)
+            btn_row.addWidget(btn_cancel)
+            btn_row.addWidget(btn_ok)
+            lay.addLayout(btn_row)
+
+            self.edit_ip.setFocus()
+            self.edit_ip.selectAll()
+
+        def _on_remove(self):
+            self.request_remove = True
+            self.accept()
+
+        def _on_submit(self):
+            ip = self.edit_ip.text().strip()
+            is_usb_only = self._dev.get("transport") == "usb" and not ip
+            if not ip and not is_usb_only:
+                self.edit_ip.setFocus()
+                return
+            self.result_payload = {
+                "ip": ip,
+                "token": self.edit_tok.text().strip(),
+                "alias": self.edit_alias.text().strip(),
+                "alias_only": is_usb_only,
+            }
+            self.accept()
+
+
     class MobileScrcpyWindow(QtWidgets.QMainWindow):
         DEFAULT_FOOTER_HINT = (
-            "手势：左键点击 / 实时长按 / 60Hz 跟手拖动 · 滚轮/捏合缩放 · 右键 Home · 拖入 .ipa / .apk 直接安装"
+            "双击设备卡改 IP 重连 · 左键点击 / 实时长按 / 60Hz 跟手拖动 · 右键 Home · 拖入 .ipa / .apk 安装"
         )
 
         def __init__(self, app_ref=None):
@@ -1054,8 +1210,10 @@ if QT_BINDING is not None:
             usb_no_agent = is_ios and d.get("state") == "usb_no_agent" and bool(d.get("usb_connected"))
             running = did in self._mirror_procs and self._mirror_procs[did].poll() is None
 
-            card = QtWidgets.QFrame()
+            card = ClickableDeviceCard()
             card.setObjectName("DeviceRowCard")
+            card.setToolTip("双击修改 Wi-Fi 地址并重新连接")
+            card.doubleClicked.connect(lambda dev=d: self._open_edit_device_dialog(dev))
             row = QtWidgets.QHBoxLayout(card)
             row.setContentsMargins(14, 11, 14, 11)
             row.setSpacing(12)
@@ -1146,8 +1304,9 @@ if QT_BINDING is not None:
             return card
 
         def _show_device_menu(self, dev, anchor_btn):
-            did = dev["id"]
             menu = QtWidgets.QMenu(self)
+            act_edit = menu.addAction("修改 Wi-Fi 地址 / 重新连接...")
+            act_edit.triggered.connect(lambda _=False, d=dev: self._open_edit_device_dialog(d))
             if dev.get("transport") == "usb" and dev.get("online"):
                 act_wifi = menu.addAction("转为无线连接（配对后可拔线）")
                 act_wifi.triggered.connect(lambda _=False, d=dev: self._pair_device_wifi(d))
@@ -1164,7 +1323,7 @@ if QT_BINDING is not None:
                 act_tip.triggered.connect(lambda _=False, d=dev: self._show_agent_install_hint(d))
             menu.addSeparator()
             act_rm = menu.addAction("从列表移除")
-            act_rm.triggered.connect(lambda _=False, dev_id=did: self._remove_saved_device(dev_id))
+            act_rm.triggered.connect(lambda _=False, d=dev: self._remove_saved_device(d))
             menu.exec_(anchor_btn.mapToGlobal(QtCore.QPoint(0, anchor_btn.height() + 4))) if hasattr(menu, "exec_") else menu.exec(
                 anchor_btn.mapToGlobal(QtCore.QPoint(0, anchor_btn.height() + 4))
             )
@@ -1191,11 +1350,46 @@ if QT_BINDING is not None:
                 self._append_log(f"已更新备注: {base_name} -> {new_rmk or '(已清除)'}")
                 self._render_devices(self.devices)
 
-        def _remove_saved_device(self, dev_id):
-            fleet.remove_saved_device(dev_id)
-            self._checked_ids.discard(dev_id)
-            self._append_log(f"已移除设备: {dev_id}")
-            self.refresh_devices()
+        def _open_edit_device_dialog(self, dev, initial_ip=None, initial_token=None, initial_alias=None):
+            dlg = EditDeviceDialog(
+                dev,
+                self,
+                initial_ip=initial_ip,
+                initial_token=initial_token,
+                initial_alias=initial_alias,
+            )
+            res = dlg.exec_() if hasattr(dlg, "exec_") else dlg.exec()
+            if not res:
+                return
+            if dlg.request_remove:
+                self._remove_saved_device(dev)
+                return
+            if not dlg.result_payload:
+                return
+            p = dlg.result_payload
+            if p.get("alias_only"):
+                fleet.set_device_alias(dev["id"], p["alias"])
+                dev["alias"] = p["alias"]
+                self._append_log(f"已更新备注: {dev.get('name') or dev['id']} -> {p['alias'] or '(已清除)'}")
+                self._render_devices(self.devices)
+                return
+            self._append_log(f"正在更新地址并重连 {p['ip']} ...")
+            self._run_bg(
+                "update_wifi",
+                lambda d=dict(dev), payload=dict(p): {
+                    **self.fleet.update_device_wifi(d, payload["ip"], token=payload["token"], alias=payload["alias"]),
+                    "_req_dev": d,
+                    "_req_payload": payload,
+                },
+            )
+
+        def _remove_saved_device(self, dev):
+            d = dev if isinstance(dev, dict) else {"id": str(dev)}
+            did = d["id"]
+            self._stop_mirror_for(did)
+            self._checked_ids.discard(did)
+            self._append_log(f"正在移除设备: {d.get('alias') or d.get('name') or did} ...")
+            self._run_bg("remove_dev", lambda target=dict(d): self.fleet.remove_device(target))
 
         def action_open_about_dialog(self):
             dlg = AboutDialog(self)
@@ -1411,6 +1605,41 @@ if QT_BINDING is not None:
                 self.btn_refresh.setEnabled(True)
                 if isinstance(res, list):
                     self._render_devices(res)
+            elif tag == "remove_dev":
+                if isinstance(res, dict) and res.get("ok"):
+                    did = res.get("id", "")
+                    if res.get("usb_still_attached"):
+                        self._append_log("已清除保存记录（该设备仍插着 USB 数据线，拔线后将自动从列表消失）")
+                    elif res.get("disconnected_adb"):
+                        self._append_log(f"已断开并移除无线设备: {did}")
+                    else:
+                        self._append_log(f"已移除设备: {did}")
+                self.refresh_devices()
+            elif tag == "update_wifi":
+                if isinstance(res, dict) and res.get("ok"):
+                    old_id = res.get("old_id") or ""
+                    dev = res.get("device") or {}
+                    new_id = dev.get("id") or ""
+                    if old_id and old_id != new_id:
+                        self._stop_mirror_for(old_id)
+                        self._checked_ids.discard(old_id)
+                    if new_id:
+                        self._checked_ids.add(new_id)
+                    addr = dev.get("agent_url") or f"{dev.get('wifi_ip', '')}:{dev.get('wifi_port', '')}"
+                    self._append_log(f"已更新地址并重连成功: {dev.get('alias') or dev.get('name') or new_id} ({addr})")
+                    self.refresh_devices()
+                else:
+                    err = res.get("error") if isinstance(res, dict) else str(res)
+                    self._append_log(f"[修改地址重连失败] {err}")
+                    QtWidgets.QMessageBox.warning(self, "修改地址重连失败", str(err))
+                    if isinstance(res, dict) and res.get("_req_dev") and res.get("_req_payload"):
+                        req_p = res["_req_payload"]
+                        self._open_edit_device_dialog(
+                            res["_req_dev"],
+                            initial_ip=req_p.get("ip"),
+                            initial_token=req_p.get("token"),
+                            initial_alias=req_p.get("alias"),
+                        )
             elif tag in ("pair_wifi", "add_wifi"):
                 if isinstance(res, dict) and res.get("ok"):
                     dev = res.get("device") or {}
