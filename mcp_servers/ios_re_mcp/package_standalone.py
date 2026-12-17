@@ -133,8 +133,16 @@ def main():
     if args.native_dll_dir and os.path.isdir(args.native_dll_dir):
         dll_dir = os.path.abspath(args.native_dll_dir)
         for fn in sorted(os.listdir(dll_dir)):
-            if fn.lower().endswith(".dll"):
-                cmd.extend(["--add-binary", f"{os.path.join(dll_dir, fn)}{sep}bundled_bin"])
+            full_p = os.path.join(dll_dir, fn)
+            if not os.path.isfile(full_p):
+                continue
+            is_shared = (
+                fn.lower().endswith(".dll")
+                if sys_name == "Windows"
+                else (fn.endswith(".so") or ".so." in fn)
+            )
+            if is_shared:
+                cmd.extend(["--add-binary", f"{full_p}{sep}bundled_bin"])
                 bundled_bin_dlls.add(fn.lower())
     if args.scrcpy_dir and os.path.isdir(args.scrcpy_dir):
         sc_dir = os.path.abspath(args.scrcpy_dir)
