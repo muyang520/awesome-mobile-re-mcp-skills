@@ -2393,7 +2393,7 @@ class TestRepositoryV22(unittest.TestCase):
         wf_txt = read_text(ci_wf)
         self.assertIn("windows-latest", wf_txt)
         self.assertIn("ubuntu-latest", wf_txt)
-        self.assertTrue("macos-latest" in wf_txt or "macos-14" in wf_txt)
+        self.assertTrue(any(k in wf_txt for k in ("macos-latest", "macos-15", "macos-14")))
         self.assertIn("ios-scrcpy.exe", wf_txt)
 
         if mcp_dir not in sys.path:
