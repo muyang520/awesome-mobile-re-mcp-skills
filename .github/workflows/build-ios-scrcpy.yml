@@ -104,14 +104,17 @@ jobs:
     runs-on: ubuntu-22.04
     container:
       image: ubuntu:20.04
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - name: Install Python 3.9, SDL2, FFmpeg & Qt runtime libs (glibc 2.31 compatible)
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
-          apt-get update
-          apt-get install -y --no-install-recommends \
+          apt-get -o Acquire::http::Timeout=20 -o Acquire::Retries=5 update
+          apt-get -o Acquire::http::Timeout=20 -o Acquire::Retries=5 install -y --no-install-recommends \
             ca-certificates curl tar binutils \
             build-essential cmake pkg-config \
             python3.9 python3.9-dev python3.9-venv libpython3.9 \
