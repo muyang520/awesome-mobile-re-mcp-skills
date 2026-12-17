@@ -76,7 +76,7 @@ def load_fleet_registry(path=FLEET_REGISTRY_PATH, legacy_path=LEGACY_WIFI_PATH):
         try:
             with open(legacy_path, "r", encoding="utf-8") as f:
                 leg = json.load(f)
-            if isinstance(leg, dict) and leg.get("agent_url") and leg.get("token"):
+            if isinstance(leg, dict) and leg.get("agent_url"):
                 leg_url = str(leg["agent_url"]).rstrip("/")
                 already = any(
                     d.get("platform") == "ios" and str(d.get("agent_url", "")).rstrip("/") == leg_url
@@ -97,7 +97,7 @@ def load_fleet_registry(path=FLEET_REGISTRY_PATH, legacy_path=LEGACY_WIFI_PATH):
                         "agent_url": leg_url,
                         "wifi_ip": ip,
                         "wifi_port": int(leg.get("wifi_port") or 8099),
-                        "token": str(leg["token"]),
+                        "token": str(leg.get("token") or ""),
                     }
                     if not reg["default_ios"]:
                         reg["default_ios"] = key
@@ -115,15 +115,15 @@ def save_fleet_registry(reg, path=FLEET_REGISTRY_PATH, legacy_path=LEGACY_WIFI_P
         dev = reg.get("devices", {}).get(def_id)
         if not dev or dev.get("platform") != "ios" or not dev.get("agent_url"):
             for d in reg.get("devices", {}).values():
-                if d.get("platform") == "ios" and d.get("agent_url") and d.get("token"):
+                if d.get("platform") == "ios" and d.get("agent_url"):
                     dev = d
                     break
-        if dev and dev.get("agent_url") and dev.get("token"):
+        if dev and dev.get("agent_url"):
             _atomic_write_json(
                 legacy_path,
                 {
                     "agent_url": dev["agent_url"],
-                    "token": dev["token"],
+                    "token": dev.get("token", ""),
                     "wifi_ip": dev.get("wifi_ip", ""),
                     "wifi_port": int(dev.get("wifi_port") or 8099),
                     "udid": dev.get("udid", ""),
@@ -143,7 +143,7 @@ def upsert_device(entry, path=FLEET_REGISTRY_PATH, legacy_path=LEGACY_WIFI_PATH)
             merged[k] = v
     merged["id"] = dev_id
     reg["devices"][dev_id] = merged
-    if merged.get("platform") == "ios" and merged.get("agent_url") and merged.get("token"):
+    if merged.get("platform") == "ios" and merged.get("agent_url"):
         if not reg.get("default_ios"):
             reg["default_ios"] = dev_id
     save_fleet_registry(reg, path=path, legacy_path=legacy_path)
@@ -505,32 +505,57 @@ class FleetManager:
         )
         return {"ok": True, "device": entry}
 
-    def add_manual_ios_wifi(self, ip, token, port=8099, alias=""):
-        url = f"http://{ip.strip()}:{int(port)}"
-        health = self._probe_ios_health(url, token=token.strip(), timeout=3.0)
+    def add_manual_ios_wifi(self, ip, token="", port=8099, alias=""):
+        raw = str(ip or "").strip()
+        if raw.startswith(("http://", "https://")):
+            sp = urllib.parse.urlsplit(raw)
+            host = (sp.hostname or "").strip()
+            parsed_port = int(sp.port or port)
+        elif ":" in raw:
+            h_part, p_part = raw.rsplit(":", 1)
+            host = h_part.strip()
+            parsed_port = int(p_part) if p_part.strip().isdigit() else int(port)
+        else:
+            host = raw
+            parsed_port = int(port)
+        if not host:
+            return {"ok": False, "error": "IP 地址不能为空"}
+        clean_tok = str(token or "").strip()
+        url = f"http://{host}:{parsed_port}"
+        headers = {"X-Auth-Token": clean_tok} if clean_tok else None
+        resp = _http_json(f"{url}/health", timeout=3.0, headers=headers)
+        health = resp.get("json") if (resp.get("ok") and isinstance(resp.get("json"), dict) and resp["json"].get("agent") in ("ios-re-agent", "mu_ios_agent")) else None
         if not health:
-            return {"ok": False, "error": f"Cannot reach {url}/health (verify Wi-Fi IP, port, and X-Auth-Token)"}
+            if resp.get("status") in (401, 403) and not clean_tok:
+                return {"ok": False, "error": f"{url} 开启了无线鉴权 (HTTP {resp['status']})，请填写配对生成的 X-Auth-Token"}
+            return {"ok": False, "error": f"无法连接 {url}/health（请确认 IP、端口 {parsed_port} 及 X-Auth-Token）"}
         model_id = health.get("model_identifier") or "iPhone"
         model_pretty = IOS_MODEL_NAMES.get(model_id, model_id)
-        dev_id = f"wifi-{ip.strip()}"
+        dev_id = f"wifi-{host}" if parsed_port == 8099 else f"wifi-{host}-{parsed_port}"
         entry = upsert_device(
             {
                 "id": dev_id,
                 "platform": "ios",
                 "udid": "",
-                "alias": alias or health.get("device_name") or model_pretty,
-                "name": health.get("device_name") or model_pretty,
+                "alias": alias or (model_pretty if model_pretty != "iPhone" else (health.get("device_name") or model_pretty)),
+                "name": model_pretty if model_pretty != "iPhone" else (health.get("device_name") or model_pretty),
                 "model": model_pretty,
                 "ios_version": health.get("ios_version") or "",
                 "jb_scheme": health.get("jb_scheme") or "",
                 "agent_url": url,
-                "wifi_ip": ip.strip(),
-                "wifi_port": int(port),
-                "token": token.strip(),
+                "wifi_ip": host,
+                "wifi_port": parsed_port,
+                "token": clean_tok,
             },
             path=self.registry_path,
             legacy_path=self.legacy_wifi_path,
         )
+        if not clean_tok and dev_id in load_fleet_registry(self.registry_path, self.legacy_wifi_path).get("devices", {}):
+            # Ensure explicit empty token is persisted cleanly when re-adding without token
+            reg = load_fleet_registry(self.registry_path, self.legacy_wifi_path)
+            reg["devices"][dev_id]["token"] = ""
+            save_fleet_registry(reg, self.registry_path, self.legacy_wifi_path)
+            entry["token"] = ""
         return {"ok": True, "device": entry, "health": health}
 
     def pair_android_wifi(self, serial, port=5555, alias=""):

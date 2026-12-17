@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""MuScrcpy — Apple-style native-feeling multi-iPhone & multi-Android control center.
+"""MuScrcpy — Apple-style native-feeling multi-iPhone & multi-Android mirror control center.
 
 Automatically follows macOS / Windows / Linux system Light & Dark appearance in real time.
 Supports PySide6, PyQt6, and PyQt5.
 Features:
-- Clean Apple Settings-inspired grouped card layout with zero-clutter segmented navigation (`设备` / `群控与录屏` / `砸壳与工具`)
+- Clean Apple Settings-inspired single-page device card layout (zero clutter)
 - Multi-iPhone (zero-iproxy native usbmuxd USB + Wi-Fi 60 FPS H.264 via `mu_ios_agent`) & Multi-Android (ADB USB + Wi-Fi scrcpy)
 - 1-click grid-tiled multi-window launch, per-device `···` action menu (USB->Wi-Fi pairing, rename, engine choice, install, remove)
-- Multi-device normalized Sync Control broadcast + lossless `-c:v copy` MP4 recording + AI/MCP automation bridge
-- Drag-and-drop `.ipa`/`.apk` installation + Frida 16/17 selectable 1-click `.ipa` dump (USB or Wi-Fi remote `frida-server`)
+- Drag-and-drop `.ipa`/`.apk` installation
 
 Author: 沐阳 (GitHub: muyang520 | Bilibili: 和沐阳学逆向与Ai | WeChat: Ays971124)
 
@@ -282,6 +281,11 @@ def build_apple_stylesheet(dark=False):
         font-size: 11px;
         font-weight: 600;
     }}
+    QLabel#HeaderTitle {{
+        color: {p['text']};
+        font-size: 16px;
+        font-weight: 700;
+    }}
     QLabel#AboutTitle {{
         color: {p['text']};
         font-size: 18px;
@@ -336,29 +340,6 @@ def build_apple_stylesheet(dark=False):
     }}
     QFrame#DeviceRowCard:hover {{
         background-color: {p['card_hover']};
-    }}
-    QFrame#SegTrack {{
-        background-color: {p['seg_track']};
-        border-radius: 9px;
-        padding: 2px;
-    }}
-    QPushButton#SegBtn {{
-        background-color: transparent;
-        color: {p['text_sec']};
-        border: none;
-        border-radius: 7px;
-        padding: 5px 14px;
-        font-size: 12.5px;
-        font-weight: 500;
-    }}
-    QPushButton#SegBtn:hover {{
-        color: {p['text']};
-    }}
-    QPushButton#SegBtn[active="true"] {{
-        background-color: {p['seg_active']};
-        color: {p['text']};
-        border: 1px solid {p['seg_active_border']};
-        font-weight: 600;
     }}
     QPushButton {{
         background-color: {p['btn_bg']};
@@ -509,15 +490,6 @@ def build_apple_stylesheet(dark=False):
         background-color: {p['accent']};
         border: 1.5px solid {p['accent']};
     }}
-    QPlainTextEdit {{
-        background-color: {p['log_bg']};
-        color: {p['text']};
-        border: 1px solid {p['card_border']};
-        border-radius: 8px;
-        padding: 6px;
-        font-family: Menlo, Monaco, monospace;
-        font-size: 11.5px;
-    }}
     QScrollArea {{
         background: transparent;
         border: none;
@@ -547,21 +519,6 @@ def build_apple_stylesheet(dark=False):
     }}
     """
     return qss
-
-
-def _open_folder_in_os(path):
-    target = path if os.path.isdir(path) else os.path.dirname(os.path.abspath(path))
-    os.makedirs(target, exist_ok=True)
-    sys_name = platform.system()
-    try:
-        if sys_name == "Darwin":
-            subprocess.Popen(["open", target])
-        elif sys_name == "Windows":
-            os.startfile(target)  # type: ignore[attr-defined]
-        else:
-            subprocess.Popen(["xdg-open", target])
-    except Exception:
-        pass
 
 
 if QT_BINDING is not None:
@@ -611,7 +568,7 @@ if QT_BINDING is not None:
             title_row.addStretch(1)
             hero_txt.addLayout(title_row)
 
-            lbl_sub = QtWidgets.QLabel("iOS & Android 60FPS 投屏 · 群控 · AI / MCP 控制")
+            lbl_sub = QtWidgets.QLabel("iOS & Android 60FPS 高清投屏控制台")
             lbl_sub.setObjectName("DevSub")
             lbl_sub.setWordWrap(True)
             hero_txt.addWidget(lbl_sub)
@@ -746,11 +703,11 @@ if QT_BINDING is not None:
             lay.addWidget(self.combo_plat)
 
             self.edit_ip = QtWidgets.QLineEdit()
-            self.edit_ip.setPlaceholderText("局域网 IP（例如 192.168.1.100）")
+            self.edit_ip.setPlaceholderText("局域网 IP 或 IP:端口（例如 192.168.0.201:8099）")
             lay.addWidget(self.edit_ip)
 
             self.edit_tok = QtWidgets.QLineEdit()
-            self.edit_tok.setPlaceholderText("X-Auth-Token（配对时生成）")
+            self.edit_tok.setPlaceholderText("X-Auth-Token（手机直连 Wi-Fi 必填，局域网转发可留空）")
             lay.addWidget(self.edit_tok)
 
             self.edit_alias = QtWidgets.QLineEdit()
@@ -777,7 +734,7 @@ if QT_BINDING is not None:
             is_ios = self.combo_plat.currentData() == "ios"
             self.edit_tok.setVisible(is_ios)
             self.edit_ip.setPlaceholderText(
-                "局域网 IP（例如 192.168.1.100）" if is_ios else "局域网 IP:端口（例如 192.168.1.120:5555）"
+                "局域网 IP 或 IP:端口（例如 192.168.0.201:8099）" if is_ios else "局域网 IP:端口（例如 192.168.1.120:5555）"
             )
 
         def _on_submit(self):
@@ -787,9 +744,6 @@ if QT_BINDING is not None:
                 return
             plat = self.combo_plat.currentData()
             tok = self.edit_tok.text().strip()
-            if plat == "ios" and not tok:
-                self.edit_tok.setFocus()
-                return
             self.result_payload = {
                 "platform": plat,
                 "ip": ip,
@@ -800,31 +754,28 @@ if QT_BINDING is not None:
 
 
     class MobileScrcpyWindow(QtWidgets.QMainWindow):
+        DEFAULT_FOOTER_HINT = (
+            "手势：左键点击 / 实时长按 / 60Hz 跟手拖动 · 滚轮/捏合缩放 · 右键 Home · 拖入 .ipa / .apk 直接安装"
+        )
+
         def __init__(self, app_ref=None):
             super().__init__()
             self._app_ref = app_ref or QtWidgets.QApplication.instance()
             self.setWindowTitle(APP_NAME)
-            self.resize(750, 520)
-            self.setMinimumSize(690, 460)
+            self.resize(750, 500)
+            self.setMinimumSize(690, 420)
             self.setAcceptDrops(True)
 
             self.fleet = fleet.FleetManager()
             self.devices = []
             self._checked_ids = set()
             self._mirror_procs = {}
-            self._recorders = {}
-            self._last_dump_dir = os.path.expanduser("~/Desktop/ios_re_dumps")
+            self._logs = []
             self._is_dark = detect_system_dark_mode(self._app_ref)
-            self._frida_envs = []
 
             self.bridge = _TaskBridge()
             self.bridge.done.connect(self._on_task_done)
             self.bridge.log.connect(self._append_log)
-
-            self.sync_hub = fleet.SyncHubServer(
-                self.fleet,
-                on_log=lambda msg: self.bridge.log.emit(msg),
-            )
 
             self._apply_theme(force=True)
             icon_file = APP_ICON_ICO if (platform.system() == "Windows" and os.path.isfile(APP_ICON_ICO)) else APP_ICON_PNG
@@ -834,14 +785,13 @@ if QT_BINDING is not None:
                 if self._app_ref is not None:
                     self._app_ref.setWindowIcon(app_icon)
             self._build_ui()
-            self._append_log(
+            self._record_log(
                 f"控制台就绪 · 外观跟随系统 ({'深色' if self._is_dark else '浅色'}) · "
                 f"usbmuxd={'可用' if usbmux.is_usbmux_available() else '无'} · "
                 f"scrcpy={'可用' if shutil.which('scrcpy') else '无'}"
             )
 
             QtCore.QTimer.singleShot(80, self.refresh_devices)
-            QtCore.QTimer.singleShot(150, self._load_frida_envs_async)
 
             self._reap_timer = QtCore.QTimer(self)
             self._reap_timer.timeout.connect(self._on_periodic_tick)
@@ -872,7 +822,7 @@ if QT_BINDING is not None:
 
             threading.Thread(target=_worker, name=f"gui-{tag}", daemon=True).start()
 
-        # ---- Clean Apple HIG UI ----
+        # ---- Clean Apple HIG Single-Page UI ----
         def _build_ui(self):
             central = QtWidgets.QWidget(self)
             self.setCentralWidget(central)
@@ -880,18 +830,19 @@ if QT_BINDING is not None:
             root.setContentsMargins(16, 14, 16, 14)
             root.setSpacing(12)
 
-            # Native App Menu (so macOS Menu Bar -> MuScrcpy -> 关于 MuScrcpy works natively)
-            try:
-                mb = self.menuBar()
-                app_menu = mb.addMenu(APP_NAME)
-                act_about = app_menu.addAction(f"关于 {APP_NAME}")
-                about_role = _qt_enum(QtWidgets.QAction, "MenuRole", "AboutRole") if hasattr(QtWidgets, "QAction") else _qt_enum(QtGui.QAction, "MenuRole", "AboutRole")
-                act_about.setMenuRole(about_role)
-                act_about.triggered.connect(self.action_open_about_dialog)
-            except Exception:
-                pass
+            # Native App Menu on macOS only (avoids extra menu bar strip on Windows)
+            if platform.system() == "Darwin":
+                try:
+                    mb = self.menuBar()
+                    app_menu = mb.addMenu(APP_NAME)
+                    act_about = app_menu.addAction(f"关于 {APP_NAME}")
+                    about_role = _qt_enum(QtWidgets.QAction, "MenuRole", "AboutRole") if hasattr(QtWidgets, "QAction") else _qt_enum(QtGui.QAction, "MenuRole", "AboutRole")
+                    act_about.setMenuRole(about_role)
+                    act_about.triggered.connect(self.action_open_about_dialog)
+                except Exception:
+                    pass
 
-            # 1. Top Navigation Header (Avatar Button + Apple Segmented Control + Status + Add + Refresh + About)
+            # 1. Top Header (Avatar + Brand Title + Version + Status + Add + Refresh + About)
             hdr = QtWidgets.QHBoxLayout()
             hdr.setSpacing(8)
 
@@ -906,20 +857,13 @@ if QT_BINDING is not None:
                 btn_avatar.clicked.connect(self.action_open_about_dialog)
                 hdr.addWidget(btn_avatar)
 
-            seg_track = QtWidgets.QFrame()
-            seg_track.setObjectName("SegTrack")
-            seg_l = QtWidgets.QHBoxLayout(seg_track)
-            seg_l.setContentsMargins(3, 3, 3, 3)
-            seg_l.setSpacing(2)
-            self._seg_btns = []
-            for idx, label in enumerate(("设备", "群控与录屏", "砸壳与工具")):
-                b = QtWidgets.QPushButton(label)
-                b.setObjectName("SegBtn")
-                b.setProperty("active", idx == 0)
-                b.clicked.connect(lambda _=False, i=idx: self._switch_page(i))
-                seg_l.addWidget(b)
-                self._seg_btns.append(b)
-            hdr.addWidget(seg_track)
+            lbl_brand = QtWidgets.QLabel(APP_NAME)
+            lbl_brand.setObjectName("HeaderTitle")
+            hdr.addWidget(lbl_brand)
+
+            lbl_ver = QtWidgets.QLabel(f"v{APP_VERSION}")
+            lbl_ver.setObjectName("IosBadge")
+            hdr.addWidget(lbl_ver)
 
             hdr.addStretch(1)
 
@@ -944,19 +888,8 @@ if QT_BINDING is not None:
 
             root.addLayout(hdr)
 
-            # 2. Stacked Pages
-            self.stack = QtWidgets.QStackedWidget()
-            self.stack.addWidget(self._build_devices_page())
-            self.stack.addWidget(self._build_sync_page())
-            self.stack.addWidget(self._build_tools_page())
-            root.addWidget(self.stack, 1)
-
-        def _switch_page(self, idx):
-            self.stack.setCurrentIndex(idx)
-            for i, b in enumerate(self._seg_btns):
-                b.setProperty("active", i == idx)
-                b.style().unpolish(b)
-                b.style().polish(b)
+            # 2. Main Devices Page (single focused view, zero extra tabs)
+            root.addWidget(self._build_devices_page(), 1)
 
         def _build_devices_page(self):
             page = QtWidgets.QWidget()
@@ -1015,197 +948,24 @@ if QT_BINDING is not None:
             self.dev_scroll.setWidget(self.dev_container)
             lay.addWidget(self.dev_scroll, 1)
 
-            # Subtle Apple gesture footer
-            foot = QtWidgets.QLabel(
-                "手势：左键点击 / 实时长按 / 60Hz 跟手拖动 · 触控板双指捏合或 Option+拖动缩放 · 右键 Home · 拖入 .ipa / .apk 直接安装"
-            )
-            foot.setObjectName("HintLabel")
-            foot.setWordWrap(True)
-            lay.addWidget(foot)
-            return page
-
-        def _make_card(self, title_text):
-            card = QtWidgets.QFrame()
-            card.setObjectName("Card")
-            cl = QtWidgets.QVBoxLayout(card)
-            cl.setContentsMargins(14, 12, 14, 12)
-            cl.setSpacing(10)
-            if title_text:
-                lbl = QtWidgets.QLabel(title_text)
-                lbl.setObjectName("CardTitle")
-                cl.addWidget(lbl)
-            return card, cl
-
-        def _build_sync_page(self):
-            page = QtWidgets.QWidget()
-            lay = QtWidgets.QVBoxLayout(page)
-            lay.setContentsMargins(0, 0, 0, 0)
-            lay.setSpacing(10)
-
-            # Card 1: Multi-device Sync Control + Quick Keys
-            c1, l1 = self._make_card("多机同步群控")
-            r1 = QtWidgets.QHBoxLayout()
-            r1.setSpacing(10)
-            self.chk_sync = QtWidgets.QCheckBox("开启同步群控")
-            self.chk_sync.setMinimumWidth(110)
-            self.chk_sync.toggled.connect(self._update_sync_config)
-            r1.addWidget(self.chk_sync)
-
-            lbl_m = QtWidgets.QLabel("主控设备")
-            lbl_m.setObjectName("SecLabel")
-            r1.addWidget(lbl_m)
-
-            self.combo_master = QtWidgets.QComboBox()
-            self.combo_master.setMinimumWidth(160)
-            self.combo_master.view().setMinimumWidth(180)
-            self.combo_master.currentIndexChanged.connect(self._update_sync_config)
-            r1.addWidget(self.combo_master)
-
-            self.lbl_sync_hint = QtWidgets.QLabel("在主控窗口的操作会按比例同步到所有勾选设备")
-            self.lbl_sync_hint.setObjectName("HintLabel")
-            r1.addWidget(self.lbl_sync_hint, 1)
-            l1.addLayout(r1)
-
-            r2 = QtWidgets.QHBoxLayout()
-            r2.setSpacing(8)
-            for label, ev in (
-                ("Home", {"action": "press", "key": "home"}),
-                ("亮屏唤醒", {"action": "wake"}),
-                ("锁屏", {"action": "press", "key": "lock"}),
-            ):
-                b = QtWidgets.QPushButton(label)
-                b.clicked.connect(lambda _=False, e=ev: self.action_broadcast_event(e))
-                r2.addWidget(b)
-            btn_pull = QtWidgets.QPushButton("拉取手机剪贴板")
-            btn_pull.clicked.connect(self.action_pull_ios_clipboard)
-            btn_push = QtWidgets.QPushButton("推送电脑剪贴板")
-            btn_push.clicked.connect(self.action_push_ios_clipboard)
-            r2.addWidget(btn_pull)
-            r2.addWidget(btn_push)
-            r2.addStretch(1)
-            l1.addLayout(r2)
-            lay.addWidget(c1)
-
-            # Card 2: Batch Text Input & App Launch
-            c2, l2 = self._make_card("批量输入与启动")
-            t_row = QtWidgets.QHBoxLayout()
-            t_row.setSpacing(8)
-            self.edit_batch_text = QtWidgets.QLineEdit()
-            self.edit_batch_text.setPlaceholderText("同步输入中/英文文字到勾选设备...")
-            self.edit_batch_text.returnPressed.connect(lambda: self.action_batch_type(submit=False))
-            btn_send = QtWidgets.QPushButton("发送")
-            btn_send.clicked.connect(lambda: self.action_batch_type(submit=False))
-            btn_send_go = QtWidgets.QPushButton("发送并回车")
-            btn_send_go.clicked.connect(lambda: self.action_batch_type(submit=True))
-            t_row.addWidget(self.edit_batch_text, 1)
-            t_row.addWidget(btn_send)
-            t_row.addWidget(btn_send_go)
-            l2.addLayout(t_row)
-
-            a_row = QtWidgets.QHBoxLayout()
-            a_row.setSpacing(8)
-            self.edit_batch_app = QtWidgets.QLineEdit()
-            self.edit_batch_app.setPlaceholderText("Bundle ID 或 Android 包名（例如 com.netease.news）")
-            btn_launch = QtWidgets.QPushButton("同步启动 App")
-            btn_launch.clicked.connect(self.action_batch_launch)
-            a_row.addWidget(self.edit_batch_app, 1)
-            a_row.addWidget(btn_launch)
-            l2.addLayout(a_row)
-            lay.addWidget(c2)
-
-            # Card 3: Lossless MP4 Recording
-            c3, l3 = self._make_card("无损 MP4 录屏")
-            rec_row = QtWidgets.QHBoxLayout()
-            rec_row.setSpacing(8)
-            lbl_rec = QtWidgets.QLabel("原画流复制 (-c:v copy · 保存至桌面)")
-            lbl_rec.setObjectName("SecLabel")
-            rec_row.addWidget(lbl_rec)
-            rec_row.addStretch(1)
-            self.btn_mp4_start = QtWidgets.QPushButton("开始录屏")
-            self.btn_mp4_start.clicked.connect(self.action_start_mp4_record)
-            self.btn_mp4_stop = QtWidgets.QPushButton("停止并封装")
-            self.btn_mp4_stop.setEnabled(False)
-            self.btn_mp4_stop.clicked.connect(self.action_stop_mp4_record)
-            rec_row.addWidget(self.btn_mp4_start)
-            rec_row.addWidget(self.btn_mp4_stop)
-            l3.addLayout(rec_row)
-            lay.addWidget(c3)
-
-            lay.addStretch(1)
-            return page
-
-        def _build_tools_page(self):
-            page = QtWidgets.QWidget()
-            lay = QtWidgets.QVBoxLayout(page)
-            lay.setContentsMargins(0, 0, 0, 0)
-            lay.setSpacing(10)
-
-            # Card 1: Frida 1-click FairPlay IPA Dump with Frida 16 / 17 Version Selector
-            c1, l1 = self._make_card("Frida 一键砸壳 (.ipa)")
-
-            r1 = QtWidgets.QHBoxLayout()
-            r1.setSpacing(8)
-            lbl_fv = QtWidgets.QLabel("本机 Frida 版本")
-            lbl_fv.setObjectName("SecLabel")
-            r1.addWidget(lbl_fv)
-
-            self.combo_frida = QtWidgets.QComboBox()
-            self.combo_frida.setMinimumWidth(210)
-            self.combo_frida.view().setMinimumWidth(230)
-            self.combo_frida.addItem("正在检测本机 Frida...", "")
-            r1.addWidget(self.combo_frida)
-
-            r1.addStretch(1)
-
-            btn_dir = QtWidgets.QPushButton("打开输出目录")
-            btn_dir.clicked.connect(lambda: _open_folder_in_os(self._last_dump_dir))
-            r1.addWidget(btn_dir)
-            l1.addLayout(r1)
-
-            r2 = QtWidgets.QHBoxLayout()
-            r2.setSpacing(8)
-            self.edit_dump_bid = QtWidgets.QLineEdit()
-            self.edit_dump_bid.setPlaceholderText("目标 Bundle ID（留空则自动砸壳前台 App）")
-            self.edit_frida_host = QtWidgets.QLineEdit()
-            self.edit_frida_host.setPlaceholderText("无线 Frida 地址（选填，如 192.168.1.100:27042）")
-            self.btn_re_dump = QtWidgets.QPushButton("开始砸壳")
-            self.btn_re_dump.setObjectName("PrimaryBtn")
-            self.btn_re_dump.clicked.connect(self.action_re_dump)
-            r2.addWidget(self.edit_dump_bid, 2)
-            r2.addWidget(self.edit_frida_host, 2)
-            r2.addWidget(self.btn_re_dump)
-            l1.addLayout(r2)
-
-            note = QtWidgets.QLabel(
-                "说明：手机 frida-server 默认仅走 USB；默认优先匹配 Frida 16（支持自动切换）。无线砸壳请在手机终端执行 frida-server -l 0.0.0.0:27042"
-            )
-            note.setObjectName("HintLabel")
-            note.setWordWrap(True)
-            l1.addWidget(note)
-            lay.addWidget(c1)
-
-            # Card 2: Live Log
-            c2, l2 = self._make_card("")
-            lh = QtWidgets.QHBoxLayout()
-            lbl_log = QtWidgets.QLabel("运行日志")
-            lbl_log.setObjectName("CardTitle")
-            lh.addWidget(lbl_log)
-            lh.addStretch(1)
-            btn_clr = QtWidgets.QPushButton("清空")
-            lh.addWidget(btn_clr)
-            l2.addLayout(lh)
-
-            self.log_box = QtWidgets.QPlainTextEdit()
-            self.log_box.setReadOnly(True)
-            btn_clr.clicked.connect(self.log_box.clear)
-            l2.addWidget(self.log_box, 1)
-            lay.addWidget(c2, 1)
+            # Subtle Apple gesture & live status footer
+            self.lbl_status_hint = QtWidgets.QLabel(self.DEFAULT_FOOTER_HINT)
+            self.lbl_status_hint.setObjectName("HintLabel")
+            self.lbl_status_hint.setWordWrap(True)
+            lay.addWidget(self.lbl_status_hint)
             return page
 
         # ---- Logging & Device Helpers ----
-        def _append_log(self, msg):
+        def _record_log(self, msg):
             ts = datetime.datetime.now().strftime("%H:%M:%S")
-            self.log_box.appendPlainText(f"[{ts}] {msg}")
+            self._logs.append(f"[{ts}] {msg}")
+            if len(self._logs) > 200:
+                self._logs = self._logs[-200:]
+
+        def _append_log(self, msg):
+            self._record_log(msg)
+            if hasattr(self, "lbl_status_hint") and self.lbl_status_hint is not None:
+                self.lbl_status_hint.setText(msg)
 
         def _get_checked_devices(self, online_only=True, include_usb_no_agent=False):
             return [
@@ -1226,9 +986,6 @@ if QT_BINDING is not None:
         def _current_quality(self):
             data = self.combo_quality.currentData()
             return data if isinstance(data, tuple) else (3840, 16000000)
-
-        def _load_frida_envs_async(self):
-            self._run_bg("frida_envs", lambda: drivers.list_frida_pythons(force_refresh=True))
 
         # ---- Discovery & Card List Rendering ----
         def refresh_devices(self):
@@ -1279,8 +1036,6 @@ if QT_BINDING is not None:
                     self.dev_list_lay.addWidget(self._build_device_card(d))
 
             self.dev_list_lay.addStretch(1)
-            self._refresh_master_combo()
-            self._update_sync_config()
 
         def _build_device_card(self, d):
             did = d["id"]
@@ -1357,7 +1112,7 @@ if QT_BINDING is not None:
             elif usb_no_agent:
                 st_lbl = QtWidgets.QLabel("● 未装插件")
                 st_lbl.setObjectName("WarnLabel")
-                st_lbl.setToolTip("USB 已连接！但该 iPhone 未安装 mu_ios_agent .deb（支持装包/砸壳/仅观看，安装 .deb 并 Respring 后解锁触控、打字、Wi-Fi 与 AI 控制）")
+                st_lbl.setToolTip("USB 已连接！但该 iPhone 未安装 mu_ios_agent .deb（支持装包与 macOS 仅观看，安装 .deb 并 Respring 后解锁触控、打字与 Wi-Fi 投屏）")
             else:
                 st_lbl = QtWidgets.QLabel("○ 离线")
                 st_lbl.setObjectName("OfflineLabel")
@@ -1409,7 +1164,6 @@ if QT_BINDING is not None:
                 self._checked_ids.add(dev_id)
             else:
                 self._checked_ids.discard(dev_id)
-            self._update_sync_config()
 
         def _rename_device(self, dev):
             base_name = dev.get("name") or dev.get("model") or dev["id"][:12]
@@ -1426,26 +1180,6 @@ if QT_BINDING is not None:
                 dev["alias"] = new_rmk
                 self._append_log(f"已更新备注: {base_name} -> {new_rmk or '(已清除)'}")
                 self._render_devices(self.devices)
-
-        def _refresh_master_combo(self):
-            prev = self.combo_master.currentData()
-            self.combo_master.blockSignals(True)
-            self.combo_master.clear()
-            for d in self.devices:
-                if d.get("online"):
-                    self.combo_master.addItem(d.get("alias") or d["id"][:12], d["id"])
-            if prev:
-                idx = self.combo_master.findData(prev)
-                if idx >= 0:
-                    self.combo_master.setCurrentIndex(idx)
-            self.combo_master.blockSignals(False)
-
-        def _update_sync_config(self):
-            followers = self._get_checked_devices(online_only=True)
-            master_id = self.combo_master.currentData() or ""
-            self.sync_hub.configure_sync(enabled=self.chk_sync.isChecked(), master_id=master_id, followers=followers)
-            f_cnt = sum(1 for d in followers if d["id"] != master_id)
-            self.lbl_sync_hint.setText(f"已选 {f_cnt} 台从机跟随主控窗口" if self.chk_sync.isChecked() else "开启后，主控窗口的手势会按比例广播到勾选设备")
 
         def _remove_saved_device(self, dev_id):
             fleet.remove_saved_device(dev_id)
@@ -1490,10 +1224,10 @@ if QT_BINDING is not None:
                 f"• Rootless (Dopamine / palera1n): rootless-mu_ios_agent_{APP_VERSION}_iphoneos-arm64.deb\n"
                 f"• Rootful (palera1n rootful / checkra1n): rootful-mu_ios_agent_{APP_VERSION}_iphoneos-arm.deb\n"
                 f"• Roothide (arm64e): roothide-mu_ios_agent_{APP_VERSION}_iphoneos-arm64e.deb\n\n"
-                "提示：未装插件前，你仍可直接对该 USB 设备使用「安装 .ipa」、「Frida 砸壳」和 macOS「仅观看」投屏。",
+                "提示：未装插件前，你仍可直接对该 USB 设备使用「安装 .ipa」和 macOS「仅观看」投屏。",
             )
 
-        def _launch_single_mirror(self, dev, pos_x=None, pos_y=None, max_height=780, attach_sync=None, force_engine=None):
+        def _launch_single_mirror(self, dev, pos_x=None, pos_y=None, max_height=780, force_engine=None):
             did = dev["id"]
             usb_watch_only = (
                 dev["platform"] == "ios"
@@ -1508,11 +1242,6 @@ if QT_BINDING is not None:
             rmk = (dev.get("alias") or "").strip()
             title = f"{rmk} ({base_name})" if (rmk and rmk != base_name) else base_name
             top = self.chk_top.isChecked()
-            if attach_sync is None:
-                attach_sync = self.chk_sync.isChecked() and (
-                    did == (self.combo_master.currentData() or did)
-                )
-            sync_url = self.sync_hub.url if attach_sync else None
 
             width, bitrate = self._current_quality()
             if dev["platform"] == "android":
@@ -1529,6 +1258,7 @@ if QT_BINDING is not None:
                     self._render_devices(self.devices)
                 except Exception as exc:
                     self._append_log(f"[错误] Android scrcpy: {exc}")
+                    QtWidgets.QMessageBox.warning(self, "Android 投屏失败", str(exc))
                 return
 
             url = dev.get("agent_url") or dev.get("wifi_url")
@@ -1546,11 +1276,9 @@ if QT_BINDING is not None:
                         mode="usb60" if usb_watch_only else ("h264" if dev.get("h264_stream_ready") else "auto"),
                         always_on_top=top, max_height=max_height, token=tok,
                         width=width, bitrate=bitrate, title=title,
-                        pos_x=pos_x, pos_y=pos_y, sync_hub=sync_url,
+                        pos_x=pos_x, pos_y=pos_y,
                     )
                     if usb_watch_only and not getattr(sys, "frozen", False):
-                        # When launched from raw python3/Terminal, LaunchServices (`open -n -a`)
-                        # makes IosScrcpy.app its own TCC responsible process so NSCameraUsageDescription applies.
                         app_dir = os.path.dirname(os.path.dirname(os.path.dirname(bin_p)))
                         if app_dir.endswith(".app") and os.path.isdir(app_dir):
                             proc = subprocess.Popen(["/usr/bin/open", "-n", "-a", app_dir, "--args"] + aargs)
@@ -1563,10 +1291,11 @@ if QT_BINDING is not None:
                     nargs = ios_scrcpy.build_native_args(
                         agent_url=url, token=tok, width=width, bitrate=bitrate, fps=60,
                         always_on_top=top, max_height=max_height, title=title,
-                        pos_x=pos_x, pos_y=pos_y, sync_hub=sync_url,
+                        pos_x=pos_x, pos_y=pos_y,
                     )
                     proc = subprocess.Popen(
                         [bin_p] + nargs,
+                        env=ios_scrcpy.native_subprocess_env(bin_p),
                         stdin=subprocess.DEVNULL,
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,
@@ -1577,6 +1306,7 @@ if QT_BINDING is not None:
                 self._render_devices(self.devices)
             except Exception as exc:
                 self._append_log(f"[错误] iOS 投屏失败: {exc}")
+                QtWidgets.QMessageBox.warning(self, "iOS 投屏失败", str(exc))
 
         def action_tile_checked(self):
             targets = self._get_checked_devices(online_only=True)
@@ -1592,9 +1322,8 @@ if QT_BINDING is not None:
                 len(targets), screen_w=geo.width(), screen_h=geo.height(),
                 win_w=win_w, win_h=win_h, margin_x=geo.x() + 18, margin_y=geo.y() + 28,
             )
-            master_id = self.combo_master.currentData() or targets[0]["id"]
             for d, (px, py, _pw, ph) in zip(targets, positions):
-                self._launch_single_mirror(d, pos_x=px, pos_y=py, max_height=ph, attach_sync=(d["id"] == master_id))
+                self._launch_single_mirror(d, pos_x=px, pos_y=py, max_height=ph)
             self._append_log(f"已平铺 {len(targets)} 台设备。")
 
         def action_stop_all_mirrors(self):
@@ -1627,79 +1356,7 @@ if QT_BINDING is not None:
             else:
                 self._run_bg("pair_wifi", lambda: self.fleet.pair_android_wifi(dev["serial"], alias=dev.get("alias") or ""))
 
-        # ---- Batch Actions, Clipboard, Macro, MP4, Install, Dump ----
-        def action_broadcast_event(self, ev):
-            targets = self._get_checked_devices(online_only=True)
-            if not targets:
-                self._append_log("请先在「设备」页勾选至少一台在线设备。")
-                return
-            self._run_bg("batch_op", lambda: self.fleet.broadcast_action(targets, ev))
-
-        def action_batch_type(self, submit=False):
-            txt = self.edit_batch_text.text()
-            if not txt:
-                return
-            self.edit_batch_text.clear()
-            self.action_broadcast_event({"action": "type", "text": txt, "method": "auto", "submit": submit})
-
-        def action_batch_launch(self):
-            bid = self.edit_batch_app.text().strip()
-            if bid:
-                self.action_broadcast_event({"action": "launch", "bundle_id": bid})
-
-        def action_pull_ios_clipboard(self):
-            d = self._get_primary_device()
-            if not d or d["platform"] != "ios":
-                self._append_log("请先确保有一台在线 iPhone。")
-                return
-            self._run_bg("pull_clip", lambda: self.fleet.ios_api_get(d, "/clipboard"))
-
-        def action_push_ios_clipboard(self):
-            txt = QtWidgets.QApplication.clipboard().text()
-            if not txt:
-                self._append_log("电脑剪贴板当前为空。")
-                return
-            ios_devs = [d for d in self._get_checked_devices(online_only=True) if d["platform"] == "ios"]
-            if not ios_devs:
-                self._append_log("请先勾选在线 iPhone。")
-                return
-            self._run_bg("batch_op", lambda: {d["id"]: self.fleet.ios_api_post(d, "/clipboard", {"text": txt}) for d in ios_devs})
-
-        def action_start_mp4_record(self):
-            targets = self._get_checked_devices(online_only=True)
-            if not targets:
-                d = self._get_primary_device()
-                if d and d.get("online"):
-                    targets = [d]
-            if not targets:
-                self._append_log("请先勾选在线设备。")
-                return
-            ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-            width, bitrate = self._current_quality()
-            started = 0
-            for d in targets:
-                did = d["id"]
-                if did in self._recorders:
-                    continue
-                safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in (d.get("alias") or did[:8]))
-                out_mp4 = os.path.join(os.path.expanduser("~/Desktop"), f"rec_{safe}_{ts}.mp4")
-                rec = fleet.Mp4StreamRecorder(d, out_mp4, width=width, bitrate=bitrate)
-                rec.start()
-                self._recorders[did] = rec
-                started += 1
-                self._append_log(f"开始录屏 -> {out_mp4}")
-            if started:
-                self.btn_mp4_start.setEnabled(False)
-                self.btn_mp4_stop.setEnabled(True)
-
-        def action_stop_mp4_record(self):
-            recs = list(self._recorders.items())
-            self._recorders.clear()
-            self.btn_mp4_start.setEnabled(True)
-            self.btn_mp4_stop.setEnabled(False)
-            if recs:
-                self._run_bg("mp4_stop", lambda: {did: rec.stop() for did, rec in recs})
-
+        # ---- Drag & Drop Package Install ----
         def dragEnterEvent(self, event):
             if event.mimeData().hasUrls():
                 for u in event.mimeData().urls():
@@ -1739,75 +1396,39 @@ if QT_BINDING is not None:
                     lambda pkg=p, devs=matched: {"file": os.path.basename(pkg), "results": {d["id"]: self.fleet.install_package(d, pkg) for d in devs}},
                 )
 
-        def action_re_dump(self):
-            d = self._get_primary_device(include_usb_no_agent=True)
-            if not d or d["platform"] != "ios":
-                self._append_log("请先确保有一台已连接的 iPhone。")
-                return
-            bid = self.edit_dump_bid.text().strip() or None
-            fhost = self.edit_frida_host.text().strip() or None
-            fpy = self.combo_frida.currentData() or None
-            flbl = self.combo_frida.currentText()
-            self.btn_re_dump.setEnabled(False)
-            self._append_log(f"开始 Frida 砸壳 ({bid or '当前前台 App'}) · 使用 {flbl} ...")
-            self._run_bg("re_dump", lambda: self.fleet.re_dump_ios_ipa(d, bundle_id=bid, frida_host=fhost, frida_python=fpy))
-
         def _on_task_done(self, tag, res):
             if tag == "discover":
                 self.btn_refresh.setEnabled(True)
                 if isinstance(res, list):
                     self._render_devices(res)
-            elif tag == "frida_envs":
-                self._frida_envs = list(res or []) if isinstance(res, list) else []
-                self.combo_frida.clear()
-                if self._frida_envs:
-                    for env in self._frida_envs:
-                        self.combo_frida.addItem(env["label"], env["python"])
-                    self._append_log(f"已检测到 {len(self._frida_envs)} 个本机 Frida 环境，默认使用 {self._frida_envs[0]['label']}")
-                else:
-                    self.combo_frida.addItem("未检测到本机 Frida (pip install frida)", "")
             elif tag in ("pair_wifi", "add_wifi"):
                 if isinstance(res, dict) and res.get("ok"):
                     dev = res.get("device") or {}
+                    if dev.get("id"):
+                        self._checked_ids.add(dev["id"])
                     self._append_log(f"无线连接配置成功: {dev.get('alias') or dev.get('id')}")
                     self.refresh_devices()
                 else:
-                    self._append_log(f"[无线配置失败] {res.get('error') if isinstance(res, dict) else res}")
-            elif tag == "pull_clip":
-                if isinstance(res, dict) and res.get("ok"):
-                    txt = str(res.get("text") or "")
-                    QtWidgets.QApplication.clipboard().setText(txt)
-                    self._append_log(f"已拉取手机剪贴板 ({len(txt)} 字): {txt[:60]}")
-                else:
-                    self._append_log("读取剪贴板失败（需手机端 v1.3.0+）。")
-            elif tag == "mp4_stop" and isinstance(res, dict):
-                for did, r in res.items():
-                    self._append_log(f"录屏保存 [{did[:10]}]: {r.get('path') if r.get('ok') else r.get('error')}")
+                    err = res.get("error") if isinstance(res, dict) else str(res)
+                    self._append_log(f"[无线配置失败] {err}")
+                    QtWidgets.QMessageBox.warning(self, "无线连接失败", str(err))
             elif tag == "install_pkg" and isinstance(res, dict):
                 fn = res.get("file", "")
+                errors = []
                 for did, r in (res.get("results") or {}).items():
-                    self._append_log(f"安装 {fn} [{did[:10]}]: {'成功' if r.get('ok') else r.get('error')}")
-            elif tag == "re_dump":
-                self.btn_re_dump.setEnabled(True)
-                if isinstance(res, dict) and res.get("ok"):
-                    out_p = res.get("output_path", "")
-                    self._last_dump_dir = os.path.dirname(out_p) if out_p else self._last_dump_dir
-                    fver = res.get("frida_version") or ""
-                    self._append_log(f"砸壳成功 ({fver}) -> {out_p}")
-                else:
-                    self._append_log(f"[砸壳提示] {res.get('error') if isinstance(res, dict) else res}")
+                    if r.get("ok"):
+                        self._append_log(f"安装 {fn} [{did[:10]}]: 成功")
+                    else:
+                        msg = r.get("error") or "安装失败"
+                        self._append_log(f"安装 {fn} [{did[:10]}]: {msg}")
+                        errors.append(f"{did[:14]}: {msg}")
+                if errors:
+                    QtWidgets.QMessageBox.warning(self, f"安装 {fn} 失败", "\n".join(errors))
 
         def closeEvent(self, event):
             try:
                 self._reap_timer.stop()
-                for _did, rec in list(self._recorders.items()):
-                    try:
-                        rec.stop()
-                    except Exception:
-                        pass
-                self._recorders.clear()
                 self.action_stop_all_mirrors()
-                self.sync_hub.close()
                 self.fleet.cleanup()
             finally:
                 super().closeEvent(event)

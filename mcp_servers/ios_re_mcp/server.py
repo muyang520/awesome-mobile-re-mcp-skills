@@ -867,7 +867,15 @@ print(json.dumps({"ok": True, "captured_messages": len(logs), "messages": logs[:
             if args.get("format"):
                 cli_args.extend(["--format", str(args["format"])])
 
-        proc = subprocess.run(cli_args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
+        proc = subprocess.run(
+            cli_args,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=20,
+            **drivers.win_subprocess_kwargs(hide_window=True),
+        )
         if cmd_name == "report" and args.get("format") == "markdown":
             return {"ok": proc.returncode == 0, "returncode": proc.returncode, "markdown": proc.stdout}
         try:

@@ -155,6 +155,9 @@ def _tcp_tunnel_alive(host, port, connect_timeout=1.0, wait_sec=0.25):
         return False
 
 
+_NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def _http_json(url, method="GET", payload=None, timeout=5.0, headers=None):
     req_headers = {"Accept": "application/json"}
     data = None
@@ -165,7 +168,7 @@ def _http_json(url, method="GET", payload=None, timeout=5.0, headers=None):
         req_headers.update(headers)
     req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _NO_PROXY_OPENER.open(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
             try:
                 return {"ok": True, "status": resp.status, "json": json.loads(raw), "raw": raw}

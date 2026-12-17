@@ -32,20 +32,8 @@ jobs:
             mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-SDL2
+            mingw-w64-ucrt-x86_64-SDL3
             mingw-w64-ucrt-x86_64-ffmpeg
-      - name: Build native C ios-scrcpy.exe & collect runtime DLLs
-        shell: msys2 {0}
-        run: |
-          cd mcp_servers/ios_re_mcp/ios_scrcpy_native
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --config Release
-          SDL_VIDEODRIVER=dummy ./build/ios-scrcpy.exe --self-test
-          mkdir -p dist/ios-scrcpy-windows-x64
-          cp build/ios-scrcpy.exe dist/ios-scrcpy-windows-x64/
-          cp README.md dist/ios-scrcpy-windows-x64/
-          ldd build/ios-scrcpy.exe | awk '/\/ucrt64\/bin\// {print $3}' | while read -r dll; do
-            cp "$dll" dist/ios-scrcpy-windows-x64/
-          done
       - name: Download official Windows scrcpy + adb bundle for zero-dependency Android mirroring
         shell: pwsh
         env:
@@ -64,6 +52,37 @@ jobs:
           New-Item -ItemType Directory -Force -Path scrcpy_win64 | Out-Null
           Copy-Item -Path "$srcDir\*" -Destination scrcpy_win64 -Recurse -Force
           Get-ChildItem scrcpy_win64
+      - name: Build native C ios-scrcpy.exe & collect lean runtime DLLs (including sdl2-compat SDL3.dll)
+        shell: msys2 {0}
+        run: |
+          cd mcp_servers/ios_re_mcp/ios_scrcpy_native
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release
+          mkdir -p dist/ios-scrcpy-windows-x64
+          cp build/ios-scrcpy.exe dist/ios-scrcpy-windows-x64/
+          cp README.md dist/ios-scrcpy-windows-x64/
+          # Prefer scrcpy's lean H.264 avcodec/avutil/swresample + SDL3.dll when SONAMEs match (avoids 95 MB of unused GTK/Pango/AV1 MSYS2 DLLs)
+          SCRCPY_DIR="../../../scrcpy_win64"
+          AVCODEC_DLL=$(ldd build/ios-scrcpy.exe | grep -oiE 'avcodec-[0-9]+\.dll' | head -n 1 || true)
+          AVUTIL_DLL=$(ldd build/ios-scrcpy.exe | grep -oiE 'avutil-[0-9]+\.dll' | head -n 1 || true)
+          if [ -n "$AVCODEC_DLL" ] && [ -n "$AVUTIL_DLL" ] && [ -f "$SCRCPY_DIR/$AVCODEC_DLL" ] && [ -f "$SCRCPY_DIR/$AVUTIL_DLL" ]; then
+            cp "$SCRCPY_DIR/$AVCODEC_DLL" "$SCRCPY_DIR/$AVUTIL_DLL" dist/ios-scrcpy-windows-x64/
+            for opt in "$SCRCPY_DIR"/swresample-*.dll "$SCRCPY_DIR"/SDL3.dll; do
+              [ -f "$opt" ] && cp "$opt" dist/ios-scrcpy-windows-x64/
+            done
+            for core in SDL2.dll SDL3.dll libwinpthread-1.dll libgcc_s_seh-1.dll; do
+              if [ ! -f "dist/ios-scrcpy-windows-x64/$core" ] && [ -f "/ucrt64/bin/$core" ]; then
+                cp "/ucrt64/bin/$core" dist/ios-scrcpy-windows-x64/
+              fi
+            done
+          else
+            ldd build/ios-scrcpy.exe | awk '/\/ucrt64\/bin\// {print $3}' | while read -r dll; do
+              cp "$dll" dist/ios-scrcpy-windows-x64/
+            done
+            [ -f /ucrt64/bin/SDL3.dll ] && cp /ucrt64/bin/SDL3.dll dist/ios-scrcpy-windows-x64/
+          fi
+          # Verify standalone dist folder works with clean PATH (no /ucrt64/bin leak, catches dynamic LoadLibrary("SDL3.dll"))
+          env -i PATH="$PWD/dist/ios-scrcpy-windows-x64:/c/Windows/System32:/c/Windows" SYSTEMROOT="C:\\Windows" SDL_VIDEODRIVER=dummy ./dist/ios-scrcpy-windows-x64/ios-scrcpy.exe --self-test --agent-url http://127.0.0.1:8099
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -95,13 +114,41 @@ jobs:
           cd mcp_servers/ios_re_mcp/ios_scrcpy_native
           ./build.sh
           SDL_VIDEODRIVER=dummy ./build/ios-scrcpy --self-test
+      - name: Download official Linux x86_64 scrcpy + adb bundle for zero-dependency Android mirroring
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          URL=$(python3 - <<'PY'
+          import json, os, re, urllib.request
+          req = urllib.request.Request(
+              "https://api.github.com/repos/Genymobile/scrcpy/releases/latest",
+              headers={"User-Agent": "MuScrcpy-CI", "Authorization": "Bearer " + os.environ["GH_TOKEN"]},
+          )
+          rel = json.loads(urllib.request.urlopen(req, timeout=30).read().decode())
+          for a in rel.get("assets", []):
+              if re.match(r"^scrcpy-linux-x86_64-.*\.tar\.gz$", a.get("name", "")):
+                  print(a["browser_download_url"])
+                  break
+          PY
+          )
+          test -n "$URL"
+          echo "Downloading $URL ..."
+          curl -fL "$URL" -o scrcpy-linux-x86_64.tar.gz
+          mkdir -p scrcpy_stage scrcpy_linux64
+          tar -xzf scrcpy-linux-x86_64.tar.gz -C scrcpy_stage
+          INNER=$(find scrcpy_stage -mindepth 1 -maxdepth 1 -type d | head -n 1)
+          cp -a "${INNER:-scrcpy_stage}"/. scrcpy_linux64/
+          chmod +x scrcpy_linux64/scrcpy scrcpy_linux64/adb || true
+          ls -la scrcpy_linux64
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - name: Package zero-Python standalone MuScrcpy
         run: |
           python -m pip install --upgrade pip pyinstaller PySide6
-          python mcp_servers/ios_re_mcp/package_standalone.py --onefile
+          python mcp_servers/ios_re_mcp/package_standalone.py --onefile --scrcpy-dir scrcpy_linux64
+          QT_QPA_PLATFORM=offscreen ./mcp_servers/ios_re_mcp/dist/MuScrcpy --check --json
           tar -czf MuScrcpy-Linux-x64.tar.gz -C mcp_servers/ios_re_mcp/dist MuScrcpy
       - uses: actions/upload-artifact@v4
         with:

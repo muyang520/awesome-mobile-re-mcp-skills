@@ -57,7 +57,12 @@ def _ensure_mirror_binaries():
 
     exe = "ios-scrcpy.exe" if sys_name == "Windows" else "ios-scrcpy"
     native_build = os.path.join(SCRIPT_DIR, "ios_scrcpy_native", "build")
-    for cand in (os.path.join(native_build, exe), os.path.join(native_build, "Release", exe)):
+    native_dist = os.path.join(SCRIPT_DIR, "ios_scrcpy_native", "dist", "ios-scrcpy-windows-x64")
+    for cand in (
+        os.path.join(native_build, exe),
+        os.path.join(native_build, "Release", exe),
+        os.path.join(native_dist, exe),
+    ):
         if os.path.isfile(cand):
             return cand
     return None
@@ -118,16 +123,27 @@ def main():
         cmd.extend(["--add-data", f"{dump_py}{sep}bundled_scripts"])
 
     # Bundle native C mirror binary (macOS IosScrcpy.app is copied cleanly into Contents/Helpers/ post-bundle)
+    if not native_bin and args.native_dll_dir and sys_name == "Windows":
+        cand_exe = os.path.join(os.path.abspath(args.native_dll_dir), "ios-scrcpy.exe")
+        if os.path.isfile(cand_exe):
+            native_bin = cand_exe
     if native_bin and os.path.isfile(native_bin):
         cmd.extend(["--add-binary", f"{native_bin}{sep}bundled_bin"])
+    bundled_bin_dlls = set()
     if args.native_dll_dir and os.path.isdir(args.native_dll_dir):
         dll_dir = os.path.abspath(args.native_dll_dir)
         for fn in sorted(os.listdir(dll_dir)):
             if fn.lower().endswith(".dll"):
                 cmd.extend(["--add-binary", f"{os.path.join(dll_dir, fn)}{sep}bundled_bin"])
+                bundled_bin_dlls.add(fn.lower())
     if args.scrcpy_dir and os.path.isdir(args.scrcpy_dir):
         sc_dir = os.path.abspath(args.scrcpy_dir)
         cmd.extend(["--add-data", f"{sc_dir}{sep}bundled_scrcpy"])
+        # MSYS2 sdl2-compat SDL2.dll dynamically calls LoadLibrary("SDL3.dll") (invisible to ldd);
+        # ensure SDL3.dll is also present directly inside bundled_bin when available in scrcpy_dir.
+        sdl3_p = os.path.join(sc_dir, "SDL3.dll")
+        if "sdl2.dll" in bundled_bin_dlls and "sdl3.dll" not in bundled_bin_dlls and os.path.isfile(sdl3_p):
+            cmd.extend(["--add-binary", f"{sdl3_p}{sep}bundled_bin"])
 
     # Local helper modules
     for mod in ("drivers", "fleet", "ios_scrcpy", "usbmux"):

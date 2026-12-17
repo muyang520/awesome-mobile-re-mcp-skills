@@ -25,7 +25,7 @@ SCRIPT_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
-from drivers import IproxyManager, win_subprocess_kwargs  # noqa: E402
+from drivers import IproxyManager, _NO_PROXY_OPENER, win_subprocess_kwargs  # noqa: E402
 import fleet  # noqa: E402
 import usbmux  # noqa: E402
 
@@ -150,12 +150,54 @@ def build_native_args(
     return args
 
 
+def _clean_linux_ld_env(env, extra_lib_dir=None):
+    """Avoid PyInstaller's _MEIPASS LD_LIBRARY_PATH leaking into external Linux binaries (scrcpy/adb/ios-scrcpy)."""
+    if platform.system() != "Linux":
+        return env
+    if getattr(sys, "frozen", False):
+        orig = env.get("LD_LIBRARY_PATH_ORIG")
+        if orig is not None:
+            env["LD_LIBRARY_PATH"] = orig
+        else:
+            cur = env.get("LD_LIBRARY_PATH", "")
+            parts = [p for p in cur.split(":") if p and os.path.abspath(p) != os.path.abspath(SCRIPT_DIR)]
+            if parts:
+                env["LD_LIBRARY_PATH"] = ":".join(parts)
+            else:
+                env.pop("LD_LIBRARY_PATH", None)
+    if extra_lib_dir and os.path.isdir(extra_lib_dir):
+        has_so = any(".so" in fn for fn in os.listdir(extra_lib_dir))
+        if has_so:
+            cur = env.get("LD_LIBRARY_PATH", "")
+            env["LD_LIBRARY_PATH"] = f"{extra_lib_dir}:{cur}" if cur else extra_lib_dir
+    return env
+
+
+def native_subprocess_env(native_exe=None):
+    env = os.environ.copy()
+    add_dirs = []
+    ndir = None
+    if native_exe:
+        ndir = os.path.dirname(os.path.abspath(native_exe))
+        if os.path.isdir(ndir):
+            add_dirs.append(ndir)
+    for sub in ("bundled_bin", "bundled_scrcpy"):
+        p = os.path.join(SCRIPT_DIR, sub)
+        if os.path.isdir(p) and p not in add_dirs:
+            add_dirs.append(p)
+    if add_dirs:
+        env["PATH"] = os.pathsep.join(add_dirs) + os.pathsep + env.get("PATH", "")
+    return _clean_linux_ld_env(env, extra_lib_dir=ndir)
+
+
 def run_native_self_test(agent_url, token=None):
     bin_p = ensure_native_built(force=False, quiet=True)
     cmd = [bin_p, "--self-test", "--agent-url", agent_url]
     if token:
         cmd.extend(["--token", token])
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+    env = native_subprocess_env(bin_p)
+    env.setdefault("SDL_VIDEODRIVER", "dummy")
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=10, env=env, **win_subprocess_kwargs(hide_window=True))
     if proc.returncode != 0:
         return {"ok": False, "returncode": proc.returncode, "stdout": proc.stdout.strip(), "stderr": proc.stderr.strip()}
     try:
@@ -170,7 +212,7 @@ def probe_agent_health(url, timeout=1.5, token=None):
     try:
         headers = {"X-Auth-Token": token} if token else {}
         req = urllib.request.Request(url.rstrip("/") + "/health", headers=headers, method="GET")
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _NO_PROXY_OPENER.open(req, timeout=timeout) as resp:
             if resp.status == 200:
                 data = json.loads(resp.read().decode("utf-8", errors="replace"))
                 if data.get("ok") and data.get("agent") in ("ios-re-agent", "mu_ios_agent"):
@@ -229,7 +271,7 @@ def auto_detect_udid():
     if not exe:
         return None
     try:
-        proc = subprocess.run([exe, "-l"], capture_output=True, text=True, timeout=4)
+        proc = subprocess.run([exe, "-l"], capture_output=True, text=True, timeout=4, **win_subprocess_kwargs(hide_window=True))
         if proc.returncode == 0:
             lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
             if lines:
@@ -244,10 +286,10 @@ def load_saved_wifi_profile():
     try:
         reg = fleet.load_fleet_registry()
         for dev in reg.get("devices", {}).values():
-            if dev.get("platform") == "ios" and dev.get("agent_url") and dev.get("token"):
+            if dev.get("platform") == "ios" and dev.get("agent_url"):
                 return {
                     "agent_url": dev["agent_url"],
-                    "token": dev["token"],
+                    "token": dev.get("token", ""),
                     "udid": dev.get("udid", ""),
                     "alias": dev.get("alias", ""),
                 }
@@ -257,7 +299,8 @@ def load_saved_wifi_profile():
     try:
         with open(prof_path, "r", encoding="utf-8") as f:
             prof = json.load(f)
-        if isinstance(prof, dict) and prof.get("agent_url") and prof.get("token"):
+        if isinstance(prof, dict) and prof.get("agent_url"):
+            prof.setdefault("token", "")
             return prof
     except (OSError, json.JSONDecodeError):
         pass
@@ -362,12 +405,18 @@ def find_scrcpy_binary():
     exe = "scrcpy.exe" if is_win else "scrcpy"
     bundled = os.path.join(SCRIPT_DIR, "bundled_scrcpy", exe)
     if os.path.isfile(bundled):
+        if not is_win and not os.access(bundled, os.X_OK):
+            try:
+                os.chmod(bundled, 0o755)
+            except OSError:
+                pass
         return bundled
     return shutil.which("scrcpy")
 
 
 def scrcpy_subprocess_env(scrcpy_exe):
     env = os.environ.copy()
+    sdir = None
     if scrcpy_exe:
         sdir = os.path.dirname(os.path.abspath(scrcpy_exe))
         env["PATH"] = sdir + os.pathsep + env.get("PATH", "")
@@ -377,8 +426,13 @@ def scrcpy_subprocess_env(scrcpy_exe):
         adb_name = "adb.exe" if platform.system() == "Windows" else "adb"
         adb_p = os.path.join(sdir, adb_name)
         if os.path.isfile(adb_p):
+            if platform.system() != "Windows" and not os.access(adb_p, os.X_OK):
+                try:
+                    os.chmod(adb_p, 0o755)
+                except OSError:
+                    pass
             env["ADB"] = adb_p
-    return env
+    return _clean_linux_ld_env(env, extra_lib_dir=sdir)
 
 
 def launch_android_scrcpy(
@@ -508,7 +562,16 @@ def main():
                     print(f"Tiling iOS {title} ({url}) @ ({px},{py})", flush=True)
                     if use_native:
                         nargs = build_native_args(url, token=tok, width=args.width, bitrate=args.bitrate, fps=args.fps, always_on_top=args.always_on_top, invert_scroll=args.invert_scroll, max_height=min(args.max_height, 760), title=title, pos_x=px, pos_y=py, sync_hub=args.sync_hub)
-                        procs.append(subprocess.Popen([built_bin] + nargs))
+                        procs.append(
+                            subprocess.Popen(
+                                [built_bin] + nargs,
+                                env=native_subprocess_env(built_bin),
+                                stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                                **win_subprocess_kwargs(hide_window=False),
+                            )
+                        )
                     else:
                         aargs = build_app_args(url, mode=args.mode, always_on_top=args.always_on_top, invert_scroll=args.invert_scroll, max_height=min(args.max_height, 760), token=tok, width=args.width, bitrate=args.bitrate, title=title, pos_x=px, pos_y=py, sync_hub=args.sync_hub)
                         procs.append(subprocess.Popen(["/usr/bin/open", "-n", APP_DIR, "--args"] + aargs))
@@ -615,10 +678,11 @@ def main():
                 sync_hub=args.sync_hub,
             )
             cmd = [built_bin] + native_args
+            n_env = native_subprocess_env(built_bin)
             if args.no_wait and iproxy_mgr is None:
-                subprocess.Popen(cmd)
+                subprocess.Popen(cmd, env=n_env, **win_subprocess_kwargs(hide_window=False))
             else:
-                subprocess.run(cmd, check=False)
+                subprocess.run(cmd, check=False, env=n_env, **win_subprocess_kwargs(hide_window=False))
             return
 
         print(f"Launching {APP_DIR}", flush=True)
