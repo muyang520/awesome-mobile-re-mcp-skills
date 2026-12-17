@@ -1439,13 +1439,10 @@ def run_self_check():
     hub = fleet.SyncHubServer(fm)
     try:
         positions = fleet.compute_tile_positions(4)
-        frida_envs = drivers.list_frida_pythons()
         return {
             "ok": QT_BINDING is not None and len(positions) == 4 and hub.port > 0,
             "qt_binding": QT_BINDING,
             "system_dark_mode": detect_system_dark_mode(),
-            "frida_envs": [e["label"] for e in frida_envs],
-            "default_frida_major": frida_envs[0]["major"] if frida_envs else None,
             "usbmux_available": usbmux.is_usbmux_available(),
             "adb_available": bool(shutil.which("adb")),
             "scrcpy_available": bool(shutil.which("scrcpy")),

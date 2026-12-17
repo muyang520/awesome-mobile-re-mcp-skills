@@ -32,7 +32,6 @@ jobs:
             mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-SDL2
-            mingw-w64-ucrt-x86_64-SDL3
             mingw-w64-ucrt-x86_64-ffmpeg
       - name: Download official Windows scrcpy + adb bundle for zero-dependency Android mirroring
         shell: pwsh
