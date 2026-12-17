@@ -1032,7 +1032,14 @@ class Mp4StreamRecorder:
     def start(self):
         os.makedirs(os.path.dirname(self.output_path), exist_ok=True)
         if self.device["platform"] == "android":
-            scrcpy = shutil.which("scrcpy")
+            scrcpy = None
+            scrcpy_env = None
+            try:
+                import ios_scrcpy as _isc
+                scrcpy = _isc.find_scrcpy_binary()
+                scrcpy_env = _isc.scrcpy_subprocess_env(scrcpy) if scrcpy else None
+            except Exception:
+                scrcpy = shutil.which("scrcpy")
             if not scrcpy:
                 self.error = "scrcpy not found for Android recording"
                 return False
@@ -1048,8 +1055,11 @@ class Mp4StreamRecorder:
                 rec_fmt = "mp4"
                 rec_target = self.output_path
             popen_kwargs = {"stdout": subprocess.DEVNULL, "stderr": subprocess.PIPE}
+            if scrcpy_env is not None:
+                popen_kwargs["env"] = scrcpy_env
             if platform.system() == "Windows":
-                popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                popen_kwargs.update(drivers.win_subprocess_kwargs(hide_window=True))
+                popen_kwargs["creationflags"] = popen_kwargs.get("creationflags", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
             self._proc = subprocess.Popen(
                 [
                     scrcpy,
@@ -1088,6 +1098,7 @@ class Mp4StreamRecorder:
                     stdin=subprocess.PIPE,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.PIPE,
+                    **drivers.win_subprocess_kwargs(hide_window=True),
                 )
             else:
                 self.actual_path = os.path.splitext(self.output_path)[0] + ".h264"

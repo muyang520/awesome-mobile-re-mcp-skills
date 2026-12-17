@@ -159,20 +159,52 @@ static bool save_screenshot_png(const char *host, int port, const char *token, c
     return ok;
 }
 
+#ifdef _WIN32
+#include <windows.h>
+static int run_hidden_cmd(const char *cmdline, bool wait_done) {
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    ZeroMemory(&si, sizeof(si));
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    ZeroMemory(&pi, sizeof(pi));
+    char buf[2400];
+    snprintf(buf, sizeof(buf), "%s", cmdline);
+    if (!CreateProcessA(NULL, buf, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
+        return -1;
+    }
+    int rc = 0;
+    if (wait_done) {
+        WaitForSingleObject(pi.hProcess, 120000);
+        DWORD exit_code = 1;
+        if (GetExitCodeProcess(pi.hProcess, &exit_code)) rc = (int)exit_code;
+        else rc = -1;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return rc;
+}
+#endif
+
 static bool remux_h264_to_mp4(const char *h264_path, char *out_mp4, size_t cap) {
     size_t len = strlen(h264_path);
     if (len < 6 || cap < len + 4) return false;
     snprintf(out_mp4, cap, "%.*s.mp4", (int)(len - 5), h264_path);
     char cmd[2200];
 #ifdef _WIN32
-    snprintf(cmd, sizeof(cmd), "ffmpeg -y -hide_banner -loglevel error -f h264 -r 60 -i \"%s\" -c:v copy -movflags +faststart \"%s\" >NUL 2>&1", h264_path, out_mp4);
+    snprintf(cmd, sizeof(cmd), "ffmpeg -y -hide_banner -loglevel error -f h264 -r 60 -i \"%s\" -c:v copy -movflags +faststart \"%s\"", h264_path, out_mp4);
+    if (run_hidden_cmd(cmd, true) == 0) {
+        remove(h264_path);
+        return true;
+    }
 #else
     snprintf(cmd, sizeof(cmd), "ffmpeg -y -hide_banner -loglevel error -f h264 -r 60 -i \"%s\" -c:v copy -movflags +faststart \"%s\" >/dev/null 2>&1", h264_path, out_mp4);
-#endif
     if (system(cmd) == 0) {
         remove(h264_path);
         return true;
     }
+#endif
     snprintf(out_mp4, cap, "%s", h264_path);
     return false;
 }
@@ -599,12 +631,21 @@ int main(int argc, char **argv) {
                         snprintf(toast_title, sizeof(toast_title), "正在安装 %s ...", dropped);
                         toast_until = SDL_GetTicks() + 4000;
                         char icmd[1400];
+#ifdef _WIN32
+                        if (usb_udid[0]) {
+                            snprintf(icmd, sizeof(icmd), "pymobiledevice3 apps install --udid \"%s\" \"%s\"", usb_udid, dropped);
+                        } else {
+                            snprintf(icmd, sizeof(icmd), "pymobiledevice3 apps install \"%s\"", dropped);
+                        }
+                        (void)run_hidden_cmd(icmd, false);
+#else
                         if (usb_udid[0]) {
                             snprintf(icmd, sizeof(icmd), "pymobiledevice3 apps install --udid \"%s\" \"%s\" >/dev/null 2>&1 &", usb_udid, dropped);
                         } else {
                             snprintf(icmd, sizeof(icmd), "pymobiledevice3 apps install \"%s\" >/dev/null 2>&1 &", dropped);
                         }
                         (void)system(icmd);
+#endif
                     }
                     SDL_free(dropped);
                 } else if (e.type == SDL_WINDOWEVENT) {

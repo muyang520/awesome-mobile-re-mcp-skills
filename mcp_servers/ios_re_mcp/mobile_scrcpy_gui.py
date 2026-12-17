@@ -32,7 +32,13 @@ SCRIPT_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
-# When launched as a standalone macOS .app from Finder, inherit Homebrew / pyenv / Android SDK / local PATH
+# Prepend bundled scrcpy/adb/native tool dirs on ALL platforms so zero-dependency standalone builds find them automatically
+_bundled_paths = [
+    os.path.join(SCRIPT_DIR, "bundled_scrcpy"),
+    os.path.join(SCRIPT_DIR, "bundled_bin"),
+]
+_cur_path = os.environ.get("PATH", "").split(os.pathsep)
+_add_paths = [p for p in _bundled_paths if os.path.isdir(p) and p not in _cur_path]
 if platform.system() == "Darwin":
     _extra = [
         os.path.expanduser("~/.pyenv/shims"),
@@ -43,8 +49,9 @@ if platform.system() == "Darwin":
         "/usr/bin",
         "/bin",
     ]
-    _cur = os.environ.get("PATH", "").split(":")
-    os.environ["PATH"] = ":".join([p for p in _extra if p not in _cur] + _cur)
+    _add_paths.extend([p for p in _extra if p not in _cur_path and p not in _add_paths])
+if _add_paths:
+    os.environ["PATH"] = os.pathsep.join(_add_paths + _cur_path)
 
 import drivers  # noqa: E402
 import fleet  # noqa: E402
@@ -1558,7 +1565,13 @@ if QT_BINDING is not None:
                         always_on_top=top, max_height=max_height, title=title,
                         pos_x=pos_x, pos_y=pos_y, sync_hub=sync_url,
                     )
-                    proc = subprocess.Popen([bin_p] + nargs)
+                    proc = subprocess.Popen(
+                        [bin_p] + nargs,
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        **drivers.win_subprocess_kwargs(hide_window=False),
+                    )
                 self._mirror_procs[did] = proc
                 self._append_log(f"已打开 iOS 投屏: {title} ({url})")
                 self._render_devices(self.devices)

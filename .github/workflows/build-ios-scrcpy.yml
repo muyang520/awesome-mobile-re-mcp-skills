@@ -46,6 +46,24 @@ jobs:
           ldd build/ios-scrcpy.exe | awk '/\/ucrt64\/bin\// {print $3}' | while read -r dll; do
             cp "$dll" dist/ios-scrcpy-windows-x64/
           done
+      - name: Download official Windows scrcpy + adb bundle for zero-dependency Android mirroring
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $headers = @{ "User-Agent" = "MuScrcpy-CI"; "Authorization" = "Bearer $env:GH_TOKEN" }
+          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/Genymobile/scrcpy/releases/latest" -Headers $headers
+          $asset = $rel.assets | Where-Object { $_.name -match '^scrcpy-win64-.*\.zip$' } | Select-Object -First 1
+          if (-not $asset) { throw "Could not find scrcpy-win64 release zip" }
+          Write-Host "Downloading $($asset.name)..."
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile scrcpy-win64.zip
+          Expand-Archive -Path scrcpy-win64.zip -DestinationPath scrcpy_stage -Force
+          $inner = Get-ChildItem -Path scrcpy_stage -Directory | Select-Object -First 1
+          $srcDir = if ($inner) { $inner.FullName } else { (Resolve-Path scrcpy_stage).Path }
+          New-Item -ItemType Directory -Force -Path scrcpy_win64 | Out-Null
+          Copy-Item -Path "$srcDir\*" -Destination scrcpy_win64 -Recurse -Force
+          Get-ChildItem scrcpy_win64
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -55,7 +73,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           python -m pip install --upgrade pip pyinstaller PySide6
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python mcp_servers/ios_re_mcp/package_standalone.py --onefile --native-dll-dir mcp_servers/ios_re_mcp/ios_scrcpy_native/dist/ios-scrcpy-windows-x64
+          python mcp_servers/ios_re_mcp/package_standalone.py --onefile --native-dll-dir mcp_servers/ios_re_mcp/ios_scrcpy_native/dist/ios-scrcpy-windows-x64 --scrcpy-dir scrcpy_win64
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive -Path mcp_servers/ios_re_mcp/dist/MuScrcpy.exe -DestinationPath MuScrcpy-Windows-x64.zip -Force
       - uses: actions/upload-artifact@v4
@@ -96,31 +114,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-latest
+          - runner: macos-14
             arch: arm64
           - runner: macos-15-intel
             arch: x86_64
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
-      - name: Build macOS IosScrcpy.app (Universal arm64+x86_64) & optional C ios-scrcpy
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-          HOMEBREW_NO_INSTALL_CLEANUP: "1"
-          HOMEBREW_NO_ENV_HINTS: "1"
+      - name: Build macOS IosScrcpy.app (Universal arm64+x86_64, native Apple GPU)
         run: |
           cd mcp_servers/ios_re_mcp/ios_scrcpy
           ./build.sh
           codesign --verify --deep --strict build/IosScrcpy.app
           ./build/IosScrcpy.app/Contents/MacOS/IosScrcpy --self-test
-          # Optionally also bundle C SDL2+FFmpeg engine when prebuilt Homebrew bottles are available (avoid slow source builds)
-          if brew install --quiet cmake pkg-config sdl2 ffmpeg; then
-            cd ../ios_scrcpy_native
-            ./build.sh
-            SDL_VIDEODRIVER=dummy ./build/ios-scrcpy --self-test
-          else
-            echo "::warning::Skipping optional C ios-scrcpy engine on macOS; native Universal IosScrcpy.app is primary."
-          fi
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"

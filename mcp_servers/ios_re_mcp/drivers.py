@@ -90,6 +90,19 @@ DEFAULT_EXCLUDED_HOSTS = [
 APPLE_UDID_RE = re.compile(r"^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{16}|[0-9a-f]{40})$")
 
 
+def win_subprocess_kwargs(hide_window=True):
+    """Suppress flashing Windows cmd.exe console windows when spawned from a GUI app."""
+    if platform.system() != "Windows":
+        return {}
+    kw = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)}
+    if hide_window:
+        si = subprocess.STARTUPINFO()
+        si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        si.wShowWindow = 0  # SW_HIDE
+        kw["startupinfo"] = si
+    return kw
+
+
 def _run_cmd(cmd, timeout=10, input_text=None):
     try:
         proc = subprocess.run(
@@ -100,6 +113,7 @@ def _run_cmd(cmd, timeout=10, input_text=None):
             encoding="utf-8",
             errors="replace",
             timeout=timeout,
+            **win_subprocess_kwargs(hide_window=True),
         )
         return {
             "ok": proc.returncode == 0,
@@ -216,7 +230,7 @@ class IproxyManager:
                 cmd.append(udid)
 
         try:
-            proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **win_subprocess_kwargs(hide_window=True))
         except OSError as exc:
             return None, None, f"Failed launching iproxy: {exc}"
 
@@ -1287,7 +1301,7 @@ class MitmCaptureManager:
             f"ios_re_capture_dir={capture_dir}",
         ]
         try:
-            self._proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=env)
+            self._proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=env, **win_subprocess_kwargs(hide_window=True))
             self._capture_dir = capture_dir
             self._port = int(port)
         except OSError as exc:

@@ -69,6 +69,7 @@ def main():
     ap.add_argument("--zip", action="store_true", help="On macOS, also create a signature-preserving .zip archive of MuScrcpy.app")
     ap.add_argument("--dmg", action="store_true", help="On macOS, optionally create a .dmg disk image")
     ap.add_argument("--native-dll-dir", default=None, help="Optional directory containing extra DLLs for Windows ios-scrcpy.exe")
+    ap.add_argument("--scrcpy-dir", default=None, help="Optional directory containing scrcpy/adb binaries & server to bundle for Android mirroring")
     args = ap.parse_args()
 
     sys_name = platform.system()
@@ -124,6 +125,9 @@ def main():
         for fn in sorted(os.listdir(dll_dir)):
             if fn.lower().endswith(".dll"):
                 cmd.extend(["--add-binary", f"{os.path.join(dll_dir, fn)}{sep}bundled_bin"])
+    if args.scrcpy_dir and os.path.isdir(args.scrcpy_dir):
+        sc_dir = os.path.abspath(args.scrcpy_dir)
+        cmd.extend(["--add-data", f"{sc_dir}{sep}bundled_scrcpy"])
 
     # Local helper modules
     for mod in ("drivers", "fleet", "ios_scrcpy", "usbmux"):

@@ -25,7 +25,7 @@ SCRIPT_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
-from drivers import IproxyManager  # noqa: E402
+from drivers import IproxyManager, win_subprocess_kwargs  # noqa: E402
 import fleet  # noqa: E402
 import usbmux  # noqa: E402
 
@@ -357,6 +357,30 @@ def build_app_args(
     return args
 
 
+def find_scrcpy_binary():
+    is_win = platform.system() == "Windows"
+    exe = "scrcpy.exe" if is_win else "scrcpy"
+    bundled = os.path.join(SCRIPT_DIR, "bundled_scrcpy", exe)
+    if os.path.isfile(bundled):
+        return bundled
+    return shutil.which("scrcpy")
+
+
+def scrcpy_subprocess_env(scrcpy_exe):
+    env = os.environ.copy()
+    if scrcpy_exe:
+        sdir = os.path.dirname(os.path.abspath(scrcpy_exe))
+        env["PATH"] = sdir + os.pathsep + env.get("PATH", "")
+        srv = os.path.join(sdir, "scrcpy-server")
+        if os.path.isfile(srv):
+            env["SCRCPY_SERVER_PATH"] = srv
+        adb_name = "adb.exe" if platform.system() == "Windows" else "adb"
+        adb_p = os.path.join(sdir, adb_name)
+        if os.path.isfile(adb_p):
+            env["ADB"] = adb_p
+    return env
+
+
 def launch_android_scrcpy(
     serial,
     title=None,
@@ -368,7 +392,7 @@ def launch_android_scrcpy(
     max_fps=60,
     wait=False,
 ):
-    exe = shutil.which("scrcpy")
+    exe = find_scrcpy_binary()
     if not exe:
         raise RuntimeError("`scrcpy` not found in PATH. Install it (macOS: `brew install scrcpy`, Win: `winget install Genymobile.scrcpy`).")
     cmd = [exe, "-s", str(serial), "--max-fps", str(int(max_fps))]
@@ -384,9 +408,13 @@ def launch_android_scrcpy(
         cmd.extend(["--max-size", str(int(max_size))])
     if video_bit_rate:
         cmd.extend(["--video-bit-rate", str(int(video_bit_rate))])
+    env = scrcpy_subprocess_env(exe)
+    # On Windows, CREATE_NO_WINDOW hides the flashing black cmd console while keeping the SDL2 mirror window visible.
+    kw = {"env": env, "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    kw.update(win_subprocess_kwargs(hide_window=False))
     if wait:
-        return subprocess.run(cmd, check=False)
-    return subprocess.Popen(cmd)
+        return subprocess.run(cmd, check=False, **kw)
+    return subprocess.Popen(cmd, **kw)
 
 
 def run_self_test(agent_url, token=None):
