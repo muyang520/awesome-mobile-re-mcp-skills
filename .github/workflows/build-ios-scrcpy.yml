@@ -177,8 +177,8 @@ jobs:
             --onefile \
             --native-dll-dir mcp_servers/ios_re_mcp/ios_scrcpy_native/dist/ios-scrcpy-linux-x64 \
             --scrcpy-dir scrcpy_linux64
-          # Verify zero GLIBC >= 2.32 requirements on standalone binary & native ios-scrcpy
-          for bin in mcp_servers/ios_re_mcp/dist/MuScrcpy mcp_servers/ios_re_mcp/ios_scrcpy_native/dist/ios-scrcpy-linux-x64/ios-scrcpy; do
+          # Verify zero GLIBC >= 2.32 requirements on standalone binary, bundled libpython3.9 & native ios-scrcpy
+          for bin in mcp_servers/ios_re_mcp/dist/MuScrcpy mcp_servers/ios_re_mcp/ios_scrcpy_native/dist/ios-scrcpy-linux-x64/ios-scrcpy /usr/lib/x86_64-linux-gnu/libpython3.9.so.1.0; do
             MAX_GLIBC=$(readelf -V "$bin" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu | tail -n 1 || true)
             echo "$bin max required glibc: ${MAX_GLIBC:-none}"
             if readelf -V "$bin" | grep -qE 'GLIBC_2\.(3[2-9]|[4-9][0-9])'; then
@@ -186,6 +186,13 @@ jobs:
               exit 1
             fi
           done
+          for bin in scrcpy_linux64/scrcpy scrcpy_linux64/adb; do
+            if [ -f "$bin" ]; then
+              MAX_GLIBC=$(readelf -V "$bin" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu | tail -n 1 || true)
+              echo "$bin max required glibc: ${MAX_GLIBC:-none}"
+            fi
+          done
+          SDL_VIDEODRIVER=dummy ./mcp_servers/ios_re_mcp/ios_scrcpy_native/dist/ios-scrcpy-linux-x64/ios-scrcpy --self-test
           QT_QPA_PLATFORM=offscreen ./mcp_servers/ios_re_mcp/dist/MuScrcpy --check --json
           tar -czf MuScrcpy-Linux-x64.tar.gz -C mcp_servers/ios_re_mcp/dist MuScrcpy
       - uses: actions/upload-artifact@v4

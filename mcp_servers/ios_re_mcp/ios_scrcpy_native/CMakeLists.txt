@@ -64,4 +64,11 @@ if(WIN32)
 else()
     target_link_libraries(ios-scrcpy PRIVATE m)
     target_compile_options(ios-scrcpy PRIVATE -Wall -Wextra)
+    if(UNIX AND NOT APPLE)
+        set_target_properties(ios-scrcpy PROPERTIES
+            BUILD_RPATH "$ORIGIN"
+            INSTALL_RPATH "$ORIGIN"
+            BUILD_WITH_INSTALL_RPATH TRUE
+        )
+    endif()
 endif()

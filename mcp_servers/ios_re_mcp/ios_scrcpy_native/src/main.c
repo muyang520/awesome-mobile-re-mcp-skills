@@ -615,8 +615,34 @@ int main(int argc, char **argv) {
                         }
                         if (tex) {
                             if (need_fmt == SDL_PIXELFORMAT_NV12) {
+#if SDL_VERSION_ATLEAST(2, 0, 12)
                                 SDL_UpdateNVTexture(tex, NULL, frame->data[0], frame->linesize[0],
                                                     frame->data[1], frame->linesize[1]);
+#else
+                                void *pixels = NULL;
+                                int pitch = 0;
+                                if (SDL_LockTexture(tex, NULL, &pixels, &pitch) == 0 && pixels && pitch > 0) {
+                                    uint8_t *dst_y = (uint8_t *)pixels;
+                                    int h = frame->height;
+                                    int w = frame->width;
+                                    size_t y_bytes = (size_t)(w < pitch ? w : pitch);
+                                    for (int r = 0; r < h; ++r) {
+                                        memcpy(dst_y + (size_t)r * (size_t)pitch,
+                                               frame->data[0] + (size_t)r * (size_t)frame->linesize[0],
+                                               y_bytes);
+                                    }
+                                    uint8_t *dst_uv = dst_y + (size_t)h * (size_t)pitch;
+                                    int uv_h = (h + 1) / 2;
+                                    int uv_w = ((w + 1) / 2) * 2;
+                                    size_t uv_bytes = (size_t)(uv_w < pitch ? uv_w : pitch);
+                                    for (int r = 0; r < uv_h; ++r) {
+                                        memcpy(dst_uv + (size_t)r * (size_t)pitch,
+                                               frame->data[1] + (size_t)r * (size_t)frame->linesize[1],
+                                               uv_bytes);
+                                    }
+                                    SDL_UnlockTexture(tex);
+                                }
+#endif
                             } else {
                                 SDL_UpdateYUVTexture(tex, NULL,
                                                      frame->data[0], frame->linesize[0],
@@ -823,7 +849,9 @@ int main(int argc, char **argv) {
                             continue;
                         } else if (sym == SDLK_t) {
                             always_on_top = !always_on_top;
+#if SDL_VERSION_ATLEAST(2, 0, 16)
                             SDL_SetWindowAlwaysOnTop(win, always_on_top ? SDL_TRUE : SDL_FALSE);
+#endif
                             continue;
                         } else if (sym == SDLK_r) {
                             video_stream_destroy(vs);

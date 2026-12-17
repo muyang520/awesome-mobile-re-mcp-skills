@@ -103,8 +103,28 @@ def win_subprocess_kwargs(hide_window=True):
     return kw
 
 
+def _clean_frozen_linux_env():
+    """Avoid PyInstaller's _MEIPASS LD_LIBRARY_PATH polluting external Linux binaries like adb."""
+    if platform.system() != "Linux" or not getattr(sys, "frozen", False):
+        return None
+    env = os.environ.copy()
+    orig = env.get("LD_LIBRARY_PATH_ORIG")
+    if orig is not None:
+        env["LD_LIBRARY_PATH"] = orig
+    else:
+        meipass = os.path.abspath(getattr(sys, "_MEIPASS", ""))
+        cur = env.get("LD_LIBRARY_PATH", "")
+        parts = [p for p in cur.split(":") if p and os.path.abspath(p) != meipass]
+        if parts:
+            env["LD_LIBRARY_PATH"] = ":".join(parts)
+        else:
+            env.pop("LD_LIBRARY_PATH", None)
+    return env
+
+
 def _run_cmd(cmd, timeout=10, input_text=None):
     try:
+        extra_env = _clean_frozen_linux_env()
         proc = subprocess.run(
             cmd,
             input=input_text,
@@ -113,6 +133,7 @@ def _run_cmd(cmd, timeout=10, input_text=None):
             encoding="utf-8",
             errors="replace",
             timeout=timeout,
+            env=extra_env,
             **win_subprocess_kwargs(hide_window=True),
         )
         return {

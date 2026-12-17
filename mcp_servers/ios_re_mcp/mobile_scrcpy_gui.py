@@ -36,6 +36,16 @@ _bundled_paths = [
     os.path.join(SCRIPT_DIR, "bundled_scrcpy"),
     os.path.join(SCRIPT_DIR, "bundled_bin"),
 ]
+if platform.system() != "Windows":
+    for _bd in _bundled_paths:
+        if os.path.isdir(_bd):
+            for _bn in ("scrcpy", "adb", "ios-scrcpy"):
+                _bp = os.path.join(_bd, _bn)
+                if os.path.isfile(_bp) and not os.access(_bp, os.X_OK):
+                    try:
+                        os.chmod(_bp, 0o755)
+                    except OSError:
+                        pass
 _cur_path = os.environ.get("PATH", "").split(os.pathsep)
 _add_paths = [p for p in _bundled_paths if os.path.isdir(p) and p not in _cur_path]
 if platform.system() == "Darwin":
