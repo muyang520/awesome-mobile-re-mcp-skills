@@ -52,8 +52,11 @@ jobs:
       - name: Package zero-Python standalone MuScrcpy.exe
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           python -m pip install --upgrade pip pyinstaller PySide6
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python mcp_servers/ios_re_mcp/package_standalone.py --onefile --native-dll-dir mcp_servers/ios_re_mcp/ios_scrcpy_native/dist/ios-scrcpy-windows-x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive -Path mcp_servers/ios_re_mcp/dist/MuScrcpy.exe -DestinationPath MuScrcpy-Windows-x64.zip -Force
       - uses: actions/upload-artifact@v4
         with:
@@ -100,17 +103,24 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
-      - name: Install SDL2, FFmpeg & CMake
-        run: brew install cmake pkg-config sdl2 ffmpeg
-      - name: Build macOS IosScrcpy.app (Universal arm64+x86_64) & C ios-scrcpy
+      - name: Build macOS IosScrcpy.app (Universal arm64+x86_64) & optional C ios-scrcpy
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+          HOMEBREW_NO_ENV_HINTS: "1"
         run: |
           cd mcp_servers/ios_re_mcp/ios_scrcpy
           ./build.sh
           codesign --verify --deep --strict build/IosScrcpy.app
           ./build/IosScrcpy.app/Contents/MacOS/IosScrcpy --self-test
-          cd ../ios_scrcpy_native
-          ./build.sh
-          SDL_VIDEODRIVER=dummy ./build/ios-scrcpy --self-test
+          # Optionally also bundle C SDL2+FFmpeg engine when prebuilt Homebrew bottles are available (avoid slow source builds)
+          if brew install --quiet cmake pkg-config sdl2 ffmpeg; then
+            cd ../ios_scrcpy_native
+            ./build.sh
+            SDL_VIDEODRIVER=dummy ./build/ios-scrcpy --self-test
+          else
+            echo "::warning::Skipping optional C ios-scrcpy engine on macOS; native Universal IosScrcpy.app is primary."
+          fi
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"

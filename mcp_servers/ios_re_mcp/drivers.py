@@ -306,29 +306,36 @@ def list_frida_pythons(force_refresh=False):
 
     found = []
     seen_real_py = set()
-    for py in candidates:
-        r = _run_cmd(
-            [py, "-c", "import frida, os, sys; print(frida.__version__ + '|' + '.'.join(map(str, sys.version_info[:3])) + '|' + os.path.realpath(sys.executable))"],
-            timeout=4,
-        )
-        if r["ok"] and r["stdout"].count("|") >= 2:
-            fver, pyver, real_exe = r["stdout"].splitlines()[-1].strip().split("|", 2)
-            if real_exe in seen_real_py:
-                continue
-            seen_real_py.add(real_exe)
-            try:
-                major = int(fver.split(".")[0])
-            except ValueError:
-                major = 0
-            found.append(
-                {
-                    "python": real_exe if os.path.isfile(real_exe) else py,
-                    "version": fver,
-                    "major": major,
-                    "py_version": pyver,
-                    "label": f"Frida {fver} (Py {pyver})",
-                }
+    if candidates:
+        from concurrent.futures import ThreadPoolExecutor
+
+        def _probe_py(py):
+            return py, _run_cmd(
+                [py, "-c", "import frida, os, sys; print(frida.__version__ + '|' + '.'.join(map(str, sys.version_info[:3])) + '|' + os.path.realpath(sys.executable))"],
+                timeout=2.5,
             )
+
+        with ThreadPoolExecutor(max_workers=min(6, len(candidates))) as pool:
+            results = list(pool.map(_probe_py, candidates))
+        for py, r in results:
+            if r["ok"] and r["stdout"].count("|") >= 2:
+                fver, pyver, real_exe = r["stdout"].splitlines()[-1].strip().split("|", 2)
+                if real_exe in seen_real_py:
+                    continue
+                seen_real_py.add(real_exe)
+                try:
+                    major = int(fver.split(".")[0])
+                except ValueError:
+                    major = 0
+                found.append(
+                    {
+                        "python": real_exe if os.path.isfile(real_exe) else py,
+                        "version": fver,
+                        "major": major,
+                        "py_version": pyver,
+                        "label": f"Frida {fver} (Py {pyver})",
+                    }
+                )
 
     # Sort: Frida 16 first (iOS jailbreak standard), then 17, then newer/older descending
     def _rank(item):

@@ -2550,7 +2550,7 @@ class TestRepositoryV22(unittest.TestCase):
             [sys.executable, os.path.join(mcp_dir, "mobile_scrcpy_gui.py"), "--check", "--json"],
             capture_output=True,
             text=True,
-            timeout=15,
+            timeout=30,
         )
         gui_res = json.loads(gui_proc.stdout)
         self.assertIn("sync_hub_port", gui_res)

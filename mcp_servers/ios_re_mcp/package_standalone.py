@@ -120,9 +120,10 @@ def main():
     if native_bin and os.path.isfile(native_bin):
         cmd.extend(["--add-binary", f"{native_bin}{sep}bundled_bin"])
     if args.native_dll_dir and os.path.isdir(args.native_dll_dir):
-        for fn in os.listdir(args.native_dll_dir):
+        dll_dir = os.path.abspath(args.native_dll_dir)
+        for fn in sorted(os.listdir(dll_dir)):
             if fn.lower().endswith(".dll"):
-                cmd.extend(["--add-binary", f"{os.path.join(args.native_dll_dir, fn)}{sep}bundled_bin"])
+                cmd.extend(["--add-binary", f"{os.path.join(dll_dir, fn)}{sep}bundled_bin"])
 
     # Local helper modules
     for mod in ("drivers", "fleet", "ios_scrcpy", "usbmux"):
