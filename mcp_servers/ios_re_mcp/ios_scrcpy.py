@@ -400,18 +400,102 @@ def build_app_args(
     return args
 
 
-def find_scrcpy_binary():
+_SCRCPY_PROBE_CACHE = {}
+
+
+def _probe_scrcpy_runnable(exe_path):
+    """Verify a scrcpy binary can actually start on this OS (catches Linux glibc mismatch on Ubuntu 20.04)."""
+    if not exe_path or not os.path.isfile(exe_path):
+        return False, "not found"
+    key = os.path.abspath(exe_path)
+    if key in _SCRCPY_PROBE_CACHE:
+        return _SCRCPY_PROBE_CACHE[key]
+    try:
+        proc = subprocess.run(
+            [exe_path, "--version"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=2.5,
+            env=scrcpy_subprocess_env(exe_path),
+            **win_subprocess_kwargs(hide_window=True),
+        )
+        ok = proc.returncode == 0
+        msg = (proc.stdout or proc.stderr or "").strip().splitlines()
+        res = (ok, msg[0] if msg else ("" if ok else f"exit {proc.returncode}"))
+    except Exception as exc:
+        res = (False, str(exc))
+    _SCRCPY_PROBE_CACHE[key] = res
+    return res
+
+
+def _find_system_scrcpy(exclude_dir=None):
+    exe = "scrcpy.exe" if platform.system() == "Windows" else "scrcpy"
+    excl = os.path.abspath(exclude_dir) if exclude_dir else ""
+    seen = set()
+    candidates = []
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        if not d:
+            continue
+        ad = os.path.abspath(d)
+        if excl and ad == excl:
+            continue
+        p = os.path.join(d, exe)
+        if p not in seen and os.path.isfile(p) and os.access(p, os.X_OK):
+            seen.add(p)
+            candidates.append(p)
+    if platform.system() != "Windows":
+        for p in ("/usr/bin/scrcpy", "/usr/local/bin/scrcpy", "/snap/bin/scrcpy", "/opt/homebrew/bin/scrcpy"):
+            if p not in seen and os.path.isfile(p) and os.access(p, os.X_OK):
+                seen.add(p)
+                candidates.append(p)
+    return candidates
+
+
+def probe_scrcpy_status():
+    """Return detailed availability & Linux glibc compatibility status for scrcpy."""
     is_win = platform.system() == "Windows"
+    is_linux = platform.system() == "Linux"
     exe = "scrcpy.exe" if is_win else "scrcpy"
-    bundled = os.path.join(SCRIPT_DIR, "bundled_scrcpy", exe)
+    bundled_dir = os.path.join(SCRIPT_DIR, "bundled_scrcpy")
+    bundled = os.path.join(bundled_dir, exe)
+    bundled_err = ""
+    glibc_mismatch = False
+
     if os.path.isfile(bundled):
         if not is_win and not os.access(bundled, os.X_OK):
             try:
                 os.chmod(bundled, 0o755)
             except OSError:
                 pass
-        return bundled
-    return shutil.which("scrcpy")
+        if not is_linux:
+            return {"available": True, "path": bundled, "bundled": True, "error": "", "glibc_mismatch": False}
+        ok, msg = _probe_scrcpy_runnable(bundled)
+        if ok:
+            return {"available": True, "path": bundled, "bundled": True, "error": "", "glibc_mismatch": False}
+        bundled_err = msg
+        glibc_mismatch = "glibc" in msg.lower()
+
+    for sys_bin in _find_system_scrcpy(exclude_dir=bundled_dir if os.path.isdir(bundled_dir) else None):
+        if not is_linux:
+            return {"available": True, "path": sys_bin, "bundled": False, "error": "", "glibc_mismatch": False}
+        ok, _msg = _probe_scrcpy_runnable(sys_bin)
+        if ok:
+            return {"available": True, "path": sys_bin, "bundled": False, "error": "", "glibc_mismatch": False}
+
+    return {
+        "available": False,
+        "path": "",
+        "bundled": False,
+        "error": bundled_err or "scrcpy not found",
+        "glibc_mismatch": glibc_mismatch,
+    }
+
+
+def find_scrcpy_binary():
+    st = probe_scrcpy_status()
+    return st["path"] or None
 
 
 def scrcpy_subprocess_env(scrcpy_exe):

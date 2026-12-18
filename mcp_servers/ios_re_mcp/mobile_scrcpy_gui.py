@@ -82,6 +82,279 @@ AUTHOR_REPO_URL = "https://github.com/muyang520/awesome-mobile-re-mcp-skills"
 AUTHOR_BILIBILI_NAME = "和沐阳学逆向与Ai"
 AUTHOR_BILIBILI_URL = "https://space.bilibili.com/439348342"
 AUTHOR_WECHAT = "Ays971124"
+PREFS_PATH = os.path.expanduser("~/.muscrcpy_prefs.json")
+
+
+def load_gui_prefs(path=PREFS_PATH):
+    if os.path.isfile(path):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return data
+        except (OSError, json.JSONDecodeError):
+            pass
+    return {}
+
+
+def save_gui_prefs(prefs, path=PREFS_PATH):
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        tmp = path + f".tmp.{os.getpid()}"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(prefs, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def check_platform_environment(sys_name=None, probes=None):
+    """Inspect current OS (Windows / macOS / Linux) dependencies for first-run setup guidance."""
+    os_name = sys_name or platform.system()
+    if probes is None:
+        sc_st = ios_scrcpy.probe_scrcpy_status()
+        probes = {
+            "adb": bool(shutil.which("adb")),
+            "scrcpy": bool(sc_st.get("available")),
+            "scrcpy_bundled": bool(sc_st.get("bundled")),
+            "scrcpy_glibc_mismatch": bool(sc_st.get("glibc_mismatch")),
+            "scrcpy_error": str(sc_st.get("error") or ""),
+            "usbmux": bool(usbmux.is_usbmux_available()),
+            "native_ios": bool(ios_scrcpy.find_native_binary()),
+            "mac_ios_app": bool(os.path.isfile(ios_scrcpy.BIN_PATH) or shutil.which("clang")),
+            "frozen": bool(getattr(sys, "frozen", False)),
+        }
+
+    items = []
+    if os_name == "Windows":
+        platform_label = "Windows"
+        if probes.get("scrcpy") and probes.get("adb"):
+            items.append({
+                "id": "android_scrcpy",
+                "name": "Android 投屏引擎 (scrcpy + adb)",
+                "status": "ok",
+                "status_text": "已内置就绪" if probes.get("scrcpy_bundled") else "已就绪",
+                "detail": "支持 Android USB 与 Wi-Fi 60FPS 投屏，开箱即用。",
+                "copy_cmd": "",
+                "open_url": "",
+                "action_label": "",
+            })
+        else:
+            items.append({
+                "id": "android_scrcpy",
+                "name": "Android 投屏引擎 (scrcpy + adb)",
+                "status": "missing",
+                "status_text": "需安装",
+                "detail": "未检测到 scrcpy 或 adb；源码运行请安装 scrcpy，或直接使用独立打包版 MuScrcpy.exe。",
+                "copy_cmd": "winget install Genymobile.scrcpy",
+                "open_url": "https://github.com/Genymobile/scrcpy/releases",
+                "action_label": "复制安装命令",
+            })
+
+        if probes.get("native_ios"):
+            items.append({
+                "id": "ios_engine",
+                "name": "iOS 60FPS 投屏引擎 (ios-scrcpy.exe)",
+                "status": "ok",
+                "status_text": "已内置就绪",
+                "detail": "已内置原生 SDL2 + FFmpeg 硬件加速渲染引擎，支持无线/USB 投屏。",
+                "copy_cmd": "",
+                "open_url": "",
+                "action_label": "",
+            })
+        else:
+            items.append({
+                "id": "ios_engine",
+                "name": "iOS 60FPS 投屏引擎 (ios-scrcpy.exe)",
+                "status": "missing",
+                "status_text": "未编译",
+                "detail": "未找到 ios-scrcpy.exe（源码运行需编译 ios_scrcpy_native，建议直接运行独立版 MuScrcpy.exe）。",
+                "copy_cmd": "",
+                "open_url": AUTHOR_REPO_URL,
+                "action_label": "查看仓库说明",
+            })
+
+        if probes.get("usbmux"):
+            items.append({
+                "id": "win_usbmux",
+                "name": "iPhone USB 驱动服务 (Apple usbmuxd)",
+                "status": "ok",
+                "status_text": "服务已运行",
+                "detail": "支持 iPhone 插线 USB 直连与一键转为无线连接。",
+                "copy_cmd": "",
+                "open_url": "",
+                "action_label": "",
+            })
+        else:
+            items.append({
+                "id": "win_usbmux",
+                "name": "iPhone USB 驱动服务 (Apple 设备 / iTunes)",
+                "status": "optional",
+                "status_text": "USB连iPhone需装",
+                "detail": "未检测到 Apple usbmuxd 服务。仅用 Wi-Fi 连 iPhone 或只投安卓可忽略；若需 USB 插线连 iPhone，请安装微软商店「Apple 设备」或 iTunes。",
+                "copy_cmd": "winget install Apple.iTunes",
+                "open_url": "https://apps.microsoft.com/detail/9np83lwlpz9k",
+                "action_label": "微软商店下载",
+            })
+
+        mobile_tips = [
+            "iPhone：需已越狱并安装对应架构的 mu_ios_agent .deb 后 Respring；新版免 Token 插件可直接填局域网 IP 连接。",
+            "Android：在手机「设置 → 开发者选项」打开「USB 调试」（小米/红米需同时开启「USB 调试（安全设置）」以允许鼠标点击）。",
+        ]
+
+    elif os_name == "Darwin":
+        platform_label = "macOS"
+        if probes.get("mac_ios_app"):
+            items.append({
+                "id": "mac_ios_engine",
+                "name": "iOS 原生 60FPS 投屏 (IosScrcpy.app + usbmuxd)",
+                "status": "ok",
+                "status_text": "已内置就绪",
+                "detail": "macOS 系统自带 usbmuxd，已内置 CoreMediaIO 硬件投屏，USB 与 Wi-Fi 开箱即用。",
+                "copy_cmd": "",
+                "open_url": "",
+                "action_label": "",
+            })
+        else:
+            items.append({
+                "id": "mac_ios_engine",
+                "name": "iOS 原生投屏编译工具 (Xcode CLT)",
+                "status": "missing",
+                "status_text": "需安装",
+                "detail": "源码运行未检测到 clang，请安装 Xcode Command Line Tools，或直接运行独立打包版 MuScrcpy.app。",
+                "copy_cmd": "xcode-select --install",
+                "open_url": "",
+                "action_label": "复制安装命令",
+            })
+
+        if probes.get("scrcpy") and probes.get("adb"):
+            items.append({
+                "id": "mac_android_scrcpy",
+                "name": "Android 投屏引擎 (scrcpy + adb)",
+                "status": "ok",
+                "status_text": "已就绪",
+                "detail": "支持 Android USB 与 Wi-Fi 60FPS 投屏。",
+                "copy_cmd": "",
+                "open_url": "",
+                "action_label": "",
+            })
+        else:
+            items.append({
+                "id": "mac_android_scrcpy",
+                "name": "Android 投屏引擎 (scrcpy + adb)",
+                "status": "optional",
+                "status_text": "投安卓需安装",
+                "detail": "macOS 独立包未内置 Android 工具链；仅投屏 iPhone 可忽略，如需投屏 Android 请先用 Homebrew 安装：",
+                "copy_cmd": "brew install scrcpy android-platform-tools",
+                "open_url": "https://brew.sh",
+                "action_label": "复制安装命令",
+            })
+
+        mobile_tips = [
+            "macOS 首次启动自签名 App 若系统拦截，可在终端运行：xattr -cr /Applications/MuScrcpy.app",
+            "iPhone：越狱机安装 mu_ios_agent .deb 并 Respring 后支持鼠标触控、打字与 Wi-Fi；未装插件也可 USB 仅观看。",
+            "Android：开启手机「USB 调试」，装好 scrcpy + adb 后点右上角「刷新」即可识别。",
+        ]
+
+    else:
+        platform_label = "Linux"
+        if probes.get("native_ios"):
+            items.append({
+                "id": "linux_ios_engine",
+                "name": "iOS 60FPS 投屏引擎 (ios-scrcpy)",
+                "status": "ok",
+                "status_text": "已内置就绪",
+                "detail": "已内置便携版 SDL2 + FFmpeg，兼容 Ubuntu 20.04 / 22.04 / 24.04。",
+                "copy_cmd": "",
+                "open_url": "",
+                "action_label": "",
+            })
+        else:
+            items.append({
+                "id": "linux_ios_engine",
+                "name": "iOS 60FPS 投屏编译依赖 (SDL2 + FFmpeg)",
+                "status": "missing",
+                "status_text": "需安装",
+                "detail": "源码运行未检测到已编译的 ios-scrcpy，请安装编译依赖后重试，或使用独立版 MuScrcpy。",
+                "copy_cmd": "sudo apt install -y build-essential cmake pkg-config libsdl2-dev libavcodec-dev libavutil-dev",
+                "open_url": "",
+                "action_label": "复制安装命令",
+            })
+
+        if probes.get("scrcpy") and probes.get("adb"):
+            items.append({
+                "id": "linux_android_scrcpy",
+                "name": "Android 投屏引擎 (scrcpy + adb)",
+                "status": "ok",
+                "status_text": "已内置就绪" if probes.get("scrcpy_bundled") else "已就绪 (系统版)",
+                "detail": "支持 Android USB 与 Wi-Fi 60FPS 投屏。",
+                "copy_cmd": "",
+                "open_url": "",
+                "action_label": "",
+            })
+        elif probes.get("scrcpy_glibc_mismatch"):
+            items.append({
+                "id": "linux_android_scrcpy",
+                "name": "Android 投屏引擎 (系统版 scrcpy)",
+                "status": "missing",
+                "status_text": "旧系统需装",
+                "detail": "当前系统 glibc 低于 2.35（如 Ubuntu 20.04），内置官方 scrcpy 无法运行；安装系统版后软件会自动切换使用：",
+                "copy_cmd": "sudo apt install -y scrcpy",
+                "open_url": "",
+                "action_label": "复制安装命令",
+            })
+        else:
+            items.append({
+                "id": "linux_android_scrcpy",
+                "name": "Android 投屏引擎 (scrcpy + adb)",
+                "status": "missing",
+                "status_text": "需安装",
+                "detail": "未检测到可用的 scrcpy 或 adb，请安装后点「重新检测」：",
+                "copy_cmd": "sudo apt install -y scrcpy adb",
+                "open_url": "",
+                "action_label": "复制安装命令",
+            })
+
+        if probes.get("usbmux"):
+            items.append({
+                "id": "linux_usbmux",
+                "name": "iPhone USB 连接服务 (usbmuxd)",
+                "status": "ok",
+                "status_text": "服务已运行",
+                "detail": "支持 iPhone USB 直连与无线配对。",
+                "copy_cmd": "",
+                "open_url": "",
+                "action_label": "",
+            })
+        else:
+            items.append({
+                "id": "linux_usbmux",
+                "name": "iPhone USB 连接服务 (usbmuxd)",
+                "status": "optional",
+                "status_text": "USB连iPhone需装",
+                "detail": "未检测到 /var/run/usbmuxd。仅用 Wi-Fi 连 iPhone 或只投安卓可忽略；插线连 iPhone 请安装 usbmuxd：",
+                "copy_cmd": "sudo apt install -y usbmuxd",
+                "open_url": "",
+                "action_label": "复制安装命令",
+            })
+
+        mobile_tips = [
+            "若精简桌面首次启动报 Qt xcb-cursor 缺失，补装一次：sudo apt install -y libxcb-cursor0",
+            "若 USB 插安卓提示无权限，可安装 udev 规则：sudo apt install -y android-sdk-platform-tools-common",
+            "iPhone 越狱机安装 mu_ios_agent .deb 并 Respring 后，直接填局域网 IP 即可无线连接。",
+        ]
+
+    missing_cnt = sum(1 for it in items if it["status"] == "missing")
+    optional_cnt = sum(1 for it in items if it["status"] == "optional")
+    return {
+        "platform": os_name,
+        "platform_label": platform_label,
+        "all_ok": (missing_cnt == 0 and optional_cnt == 0),
+        "missing_count": missing_cnt,
+        "optional_count": optional_cnt,
+        "items": items,
+        "mobile_tips": mobile_tips,
+    }
 
 
 def _import_qt():
@@ -330,6 +603,39 @@ def build_apple_stylesheet(dark=False):
     QLabel#OfflineLabel {{
         color: {p['offline_fg']};
         font-size: 12px;
+    }}
+    QLabel#EnvOkBadge {{
+        background-color: {p['and_pill_bg']};
+        color: {p['and_pill_fg']};
+        border-radius: 6px;
+        padding: 3px 8px;
+        font-size: 11px;
+        font-weight: 600;
+    }}
+    QLabel#EnvWarnBadge {{
+        background-color: rgba(217, 119, 6, 0.16);
+        color: #D97706;
+        border-radius: 6px;
+        padding: 3px 8px;
+        font-size: 11px;
+        font-weight: 600;
+    }}
+    QLabel#EnvErrBadge {{
+        background-color: rgba(255, 59, 48, 0.14);
+        color: {p['danger']};
+        border-radius: 6px;
+        padding: 3px 8px;
+        font-size: 11px;
+        font-weight: 600;
+    }}
+    QLabel#CmdPreview {{
+        background-color: {p['seg_track']};
+        color: {p['text']};
+        border: 1px solid {p['card_border']};
+        border-radius: 6px;
+        padding: 4px 8px;
+        font-family: "SF Mono", "Cascadia Code", "Consolas", monospace;
+        font-size: 11.5px;
     }}
     QLabel#StatusCapsule {{
         background-color: {p['card']};
@@ -690,6 +996,200 @@ if QT_BINDING is not None:
             lay.addLayout(foot)
 
 
+    class EnvCheckDialog(QtWidgets.QDialog):
+        """First-run & on-demand platform dependency checker (Windows / macOS / Linux)."""
+
+        def __init__(self, report, parent=None, is_first_run=False):
+            super().__init__(parent)
+            self._report = report
+            self._is_first_run = is_first_run
+            self.setWindowTitle(f"运行环境检查 · {report.get('platform_label', platform.system())}")
+            self.setMinimumWidth(520)
+            self.setMaximumWidth(580)
+
+            self._root_lay = QtWidgets.QVBoxLayout(self)
+            self._root_lay.setContentsMargins(20, 18, 20, 16)
+            self._root_lay.setSpacing(12)
+
+            # Header
+            hdr = QtWidgets.QHBoxLayout()
+            hdr.setSpacing(10)
+            self._lbl_title = QtWidgets.QLabel()
+            self._lbl_title.setObjectName("HeaderTitle")
+            hdr.addWidget(self._lbl_title)
+            self._lbl_summary = QtWidgets.QLabel()
+            hdr.addWidget(self._lbl_summary)
+            hdr.addStretch(1)
+            self._root_lay.addLayout(hdr)
+
+            self._lbl_sub = QtWidgets.QLabel()
+            self._lbl_sub.setObjectName("SecLabel")
+            self._lbl_sub.setWordWrap(True)
+            self._root_lay.addWidget(self._lbl_sub)
+
+            # Dynamic checklist card
+            self._card = QtWidgets.QFrame()
+            self._card.setObjectName("Card")
+            self._card_lay = QtWidgets.QVBoxLayout(self._card)
+            self._card_lay.setContentsMargins(14, 12, 14, 12)
+            self._card_lay.setSpacing(10)
+            self._root_lay.addWidget(self._card)
+
+            # Mobile device quick tips card
+            tips_card = QtWidgets.QFrame()
+            tips_card.setObjectName("Card")
+            self._tips_lay = QtWidgets.QVBoxLayout(tips_card)
+            self._tips_lay.setContentsMargins(14, 10, 14, 10)
+            self._tips_lay.setSpacing(5)
+            self._root_lay.addWidget(tips_card)
+
+            # Footer
+            foot = QtWidgets.QHBoxLayout()
+            foot.setSpacing(8)
+            prefs = load_gui_prefs()
+            already_dismissed = prefs.get("env_guide_dismissed_os") == platform.system()
+            self.chk_dismiss = QtWidgets.QCheckBox("下次启动不再自动弹出")
+            self.chk_dismiss.setChecked(True if is_first_run else already_dismissed)
+            foot.addWidget(self.chk_dismiss)
+            foot.addStretch(1)
+
+            btn_recheck = QtWidgets.QPushButton("重新检测")
+            btn_recheck.clicked.connect(self._on_recheck)
+            foot.addWidget(btn_recheck)
+
+            btn_ok = QtWidgets.QPushButton("知道了")
+            btn_ok.setObjectName("PrimaryBtn")
+            btn_ok.setDefault(True)
+            btn_ok.setMinimumWidth(80)
+            btn_ok.clicked.connect(self._on_close_ok)
+            foot.addWidget(btn_ok)
+            self._root_lay.addLayout(foot)
+
+            self._populate(report)
+
+        def _clear_layout(self, lay):
+            while lay.count():
+                item = lay.takeAt(0)
+                w = item.widget()
+                if w is not None:
+                    w.deleteLater()
+                elif item.layout() is not None:
+                    self._clear_layout(item.layout())
+
+        def _open_url(self, url):
+            try:
+                if not QtGui.QDesktopServices.openUrl(QtCore.QUrl(url)):
+                    webbrowser.open(url)
+            except Exception:
+                webbrowser.open(url)
+
+        def _copy_cmd(self, cmd, btn):
+            cb = QtWidgets.QApplication.clipboard()
+            if cb is not None:
+                cb.setText(cmd)
+            orig = btn.text()
+            btn.setText("✓ 已复制")
+            QtCore.QTimer.singleShot(1800, lambda b=btn, t=orig: b.setText(t))
+
+        def _populate(self, report):
+            self._report = report
+            plat_lbl = report.get("platform_label", platform.system())
+            self._lbl_title.setText(f"{plat_lbl} 端首次使用环境检查")
+            m_cnt = report.get("missing_count", 0)
+            o_cnt = report.get("optional_count", 0)
+            if m_cnt == 0 and o_cnt == 0:
+                self._lbl_summary.setText("✓ 全部就绪")
+                self._lbl_summary.setObjectName("EnvOkBadge")
+                self._lbl_sub.setText("当前电脑所需组件均已就绪，直接插线或添加无线设备即可开始投屏。")
+            elif m_cnt > 0:
+                self._lbl_summary.setText(f"{m_cnt} 项待安装")
+                self._lbl_summary.setObjectName("EnvErrBadge")
+                self._lbl_sub.setText("检测到以下组件缺失或需安装系统版，按提示执行命令后点「重新检测」即可生效。")
+            else:
+                self._lbl_summary.setText(f"{o_cnt} 项按需安装")
+                self._lbl_summary.setObjectName("EnvWarnBadge")
+                self._lbl_sub.setText("核心投屏功能已就绪；以下可选组件仅在对应场景（如 USB 插线连 iPhone / 投安卓）时才需要安装。")
+            self._lbl_summary.style().unpolish(self._lbl_summary)
+            self._lbl_summary.style().polish(self._lbl_summary)
+
+            self._clear_layout(self._card_lay)
+            items = report.get("items") or []
+            for idx, it in enumerate(items):
+                if idx > 0:
+                    div = QtWidgets.QFrame()
+                    div.setObjectName("Divider")
+                    self._card_lay.addWidget(div)
+
+                box = QtWidgets.QVBoxLayout()
+                box.setSpacing(5)
+                top = QtWidgets.QHBoxLayout()
+                top.setSpacing(8)
+                st = it.get("status", "ok")
+                badge = QtWidgets.QLabel(it.get("status_text") or st)
+                badge.setObjectName(
+                    "EnvOkBadge" if st == "ok" else ("EnvErrBadge" if st == "missing" else "EnvWarnBadge")
+                )
+                badge.setAlignment(_qt_enum(QtCore.Qt, "AlignmentFlag", "AlignCenter"))
+                top.addWidget(badge)
+
+                nm = QtWidgets.QLabel(it.get("name", ""))
+                nm.setObjectName("CardTitle")
+                top.addWidget(nm, 1)
+
+                if it.get("open_url"):
+                    btn_url = QtWidgets.QPushButton(it.get("action_label") or "打开下载页")
+                    btn_url.clicked.connect(lambda _=False, u=it["open_url"]: self._open_url(u))
+                    top.addWidget(btn_url)
+                if it.get("copy_cmd"):
+                    lbl_btn = "复制命令" if it.get("open_url") else (it.get("action_label") or "复制命令")
+                    btn_cp = QtWidgets.QPushButton(lbl_btn)
+                    btn_cp.clicked.connect(lambda _=False, c=it["copy_cmd"], b=btn_cp: self._copy_cmd(c, b))
+                    top.addWidget(btn_cp)
+                box.addLayout(top)
+
+                det = QtWidgets.QLabel(it.get("detail", ""))
+                det.setObjectName("DevSub")
+                det.setWordWrap(True)
+                box.addWidget(det)
+
+                if it.get("copy_cmd"):
+                    cmd_lbl = QtWidgets.QLabel(it["copy_cmd"])
+                    cmd_lbl.setObjectName("CmdPreview")
+                    cmd_lbl.setWordWrap(True)
+                    cmd_lbl.setTextInteractionFlags(_qt_enum(QtCore.Qt, "TextInteractionFlag", "TextSelectableByMouse"))
+                    box.addWidget(cmd_lbl)
+
+                self._card_lay.addLayout(box)
+
+            self._clear_layout(self._tips_lay)
+            t_hdr = QtWidgets.QLabel("手机端与平台提示")
+            t_hdr.setObjectName("CardTitle")
+            self._tips_lay.addWidget(t_hdr)
+            for tip in report.get("mobile_tips") or []:
+                tl = QtWidgets.QLabel(f"• {tip}")
+                tl.setObjectName("HintLabel")
+                tl.setWordWrap(True)
+                tl.setTextInteractionFlags(_qt_enum(QtCore.Qt, "TextInteractionFlag", "TextSelectableByMouse"))
+                self._tips_lay.addWidget(tl)
+            self.adjustSize()
+
+        def _on_recheck(self):
+            ios_scrcpy._SCRCPY_PROBE_CACHE.clear()
+            fresh = check_platform_environment()
+            self._populate(fresh)
+            if self.parent() is not None and hasattr(self.parent(), "_apply_env_report"):
+                self.parent()._apply_env_report(fresh, allow_auto_popup=False)
+
+        def _on_close_ok(self):
+            prefs = load_gui_prefs()
+            if self.chk_dismiss.isChecked():
+                prefs["env_guide_dismissed_os"] = platform.system()
+            else:
+                prefs.pop("env_guide_dismissed_os", None)
+            save_gui_prefs(prefs)
+            self.accept()
+
+
     class AddDeviceDialog(QtWidgets.QDialog):
         """Clean Apple modal dialog to manually add a Wi-Fi iPhone or Android device."""
 
@@ -958,6 +1458,7 @@ if QT_BINDING is not None:
             )
 
             QtCore.QTimer.singleShot(80, self.refresh_devices)
+            QtCore.QTimer.singleShot(260, self._run_startup_env_check)
 
             self._reap_timer = QtCore.QTimer(self)
             self._reap_timer.timeout.connect(self._on_periodic_tick)
@@ -1046,6 +1547,11 @@ if QT_BINDING is not None:
             self.btn_refresh = QtWidgets.QPushButton("刷新")
             self.btn_refresh.clicked.connect(self.refresh_devices)
             hdr.addWidget(self.btn_refresh)
+
+            self.btn_env = QtWidgets.QPushButton("环境")
+            self.btn_env.setToolTip("检查当前系统所需依赖与安装指南")
+            self.btn_env.clicked.connect(self.action_open_env_dialog)
+            hdr.addWidget(self.btn_env)
 
             btn_about = QtWidgets.QPushButton("关于")
             btn_about.setToolTip(f"关于 {APP_NAME} · {AUTHOR_NAME} ({AUTHOR_GITHUB_HANDLE})")
@@ -1395,6 +1901,39 @@ if QT_BINDING is not None:
             dlg = AboutDialog(self)
             dlg.exec_() if hasattr(dlg, "exec_") else dlg.exec()
 
+        def _run_startup_env_check(self):
+            self._run_bg("env_check_startup", check_platform_environment)
+
+        def _apply_env_report(self, report, allow_auto_popup=False):
+            if not isinstance(report, dict):
+                return
+            self._last_env_report = report
+            m_cnt = int(report.get("missing_count") or 0)
+            o_cnt = int(report.get("optional_count") or 0)
+            if hasattr(self, "btn_env") and self.btn_env is not None:
+                if m_cnt > 0:
+                    self.btn_env.setText("环境 ●")
+                    self.btn_env.setToolTip(f"检测到 {m_cnt} 项待安装依赖，点击查看一键安装指引")
+                elif o_cnt > 0:
+                    self.btn_env.setText("环境")
+                    self.btn_env.setToolTip(f"核心就绪（另有 {o_cnt} 项按需可选依赖），点击查看详情")
+                else:
+                    self.btn_env.setText("环境")
+                    self.btn_env.setToolTip("当前系统环境已全部就绪，点击可重新检测")
+            if allow_auto_popup:
+                prefs = load_gui_prefs()
+                dismissed = prefs.get("env_guide_dismissed_os") == platform.system()
+                if not dismissed:
+                    dlg = EnvCheckDialog(report, self, is_first_run=True)
+                    dlg.exec_() if hasattr(dlg, "exec_") else dlg.exec()
+
+        def action_open_env_dialog(self):
+            ios_scrcpy._SCRCPY_PROBE_CACHE.clear()
+            report = check_platform_environment()
+            self._apply_env_report(report, allow_auto_popup=False)
+            dlg = EnvCheckDialog(report, self, is_first_run=False)
+            dlg.exec_() if hasattr(dlg, "exec_") else dlg.exec()
+
         def action_open_add_dialog(self):
             dlg = AddDeviceDialog(self)
             res = dlg.exec_() if hasattr(dlg, "exec_") else dlg.exec()
@@ -1605,6 +2144,8 @@ if QT_BINDING is not None:
                 self.btn_refresh.setEnabled(True)
                 if isinstance(res, list):
                     self._render_devices(res)
+            elif tag == "env_check_startup":
+                self._apply_env_report(res, allow_auto_popup=True)
             elif tag == "remove_dev":
                 if isinstance(res, dict) and res.get("ok"):
                     did = res.get("id", "")
@@ -1678,19 +2219,42 @@ def run_self_check():
     hub = fleet.SyncHubServer(fm)
     try:
         positions = fleet.compute_tile_positions(4)
+        env_rep = check_platform_environment()
+        sc_st = ios_scrcpy.probe_scrcpy_status()
         return {
             "ok": QT_BINDING is not None and len(positions) == 4 and hub.port > 0,
             "qt_binding": QT_BINDING,
             "system_dark_mode": detect_system_dark_mode(),
             "usbmux_available": usbmux.is_usbmux_available(),
             "adb_available": bool(shutil.which("adb")),
-            "scrcpy_available": bool(shutil.which("scrcpy")),
+            "scrcpy_available": bool(sc_st.get("available")),
+            "env_check": env_rep,
             "sync_hub_port": hub.port,
             "tile_sample_4": positions,
         }
     finally:
         hub.close()
         fm.cleanup()
+
+
+def _warn_linux_qt_deps_if_missing():
+    """Print actionable install command on Linux terminal if libxcb-cursor0 is absent before Qt aborts."""
+    if platform.system() != "Linux":
+        return
+    qpa = (os.environ.get("QT_QPA_PLATFORM") or "").strip().lower()
+    if qpa in ("offscreen", "minimal", "wayland"):
+        return
+    try:
+        import ctypes
+
+        ctypes.CDLL("libxcb-cursor.so.0")
+    except OSError:
+        print(
+            "[MuScrcpy 提示] 若桌面界面启动报错缺少 Qt xcb 插件，请先执行：\n"
+            "  sudo apt install -y libxcb-cursor0",
+            file=sys.stderr,
+            flush=True,
+        )
 
 
 def main():
@@ -1707,6 +2271,8 @@ def main():
     if QT_BINDING is None:
         print("[ERROR] Install PySide6 or PyQt5: `pip install PySide6`", file=sys.stderr)
         sys.exit(1)
+
+    _warn_linux_qt_deps_if_missing()
 
     if platform.system() == "Windows":
         try:

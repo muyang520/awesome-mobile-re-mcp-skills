@@ -2595,7 +2595,37 @@ class TestRepositoryV22(unittest.TestCase):
                 srv_b.shutdown()
                 srv_b.server_close()
 
-        # 4. Verify GUI headless self-check (runs cleanly when Qt binding is installed)
+        # 4. Verify cross-platform first-run environment checker (Win / macOS / Linux) & prefs
+        import mobile_scrcpy_gui as gui_mod  # noqa: E402
+
+        win_rep = gui_mod.check_platform_environment(
+            sys_name="Windows",
+            probes={"adb": True, "scrcpy": True, "scrcpy_bundled": True, "native_ios": True, "usbmux": False},
+        )
+        self.assertEqual(win_rep["platform_label"], "Windows")
+        self.assertEqual(win_rep["missing_count"], 0)
+        self.assertEqual(win_rep["optional_count"], 1)
+        self.assertTrue(any("Apple" in it["name"] and it["open_url"] for it in win_rep["items"]))
+
+        mac_rep = gui_mod.check_platform_environment(
+            sys_name="Darwin",
+            probes={"adb": False, "scrcpy": False, "mac_ios_app": True, "usbmux": True},
+        )
+        self.assertEqual(mac_rep["platform_label"], "macOS")
+        self.assertEqual(mac_rep["optional_count"], 1)
+        self.assertTrue(any("brew install scrcpy" in it["copy_cmd"] for it in mac_rep["items"]))
+
+        lin_rep = gui_mod.check_platform_environment(
+            sys_name="Linux",
+            probes={"adb": True, "scrcpy": False, "scrcpy_glibc_mismatch": True, "native_ios": True, "usbmux": False},
+        )
+        self.assertEqual(lin_rep["platform_label"], "Linux")
+        self.assertEqual(lin_rep["missing_count"], 1)
+        self.assertEqual(lin_rep["optional_count"], 1)
+        self.assertTrue(any("sudo apt install -y scrcpy" in it["copy_cmd"] for it in lin_rep["items"]))
+        self.assertTrue(any("sudo apt install -y usbmuxd" in it["copy_cmd"] for it in lin_rep["items"]))
+
+        # 5. Verify GUI headless self-check (runs cleanly when Qt binding is installed)
         gui_proc = subprocess.run(
             [sys.executable, os.path.join(mcp_dir, "mobile_scrcpy_gui.py"), "--check", "--json"],
             capture_output=True,
@@ -2604,6 +2634,7 @@ class TestRepositoryV22(unittest.TestCase):
         )
         gui_res = json.loads(gui_proc.stdout)
         self.assertIn("sync_hub_port", gui_res)
+        self.assertIn("env_check", gui_res)
         self.assertEqual(len(gui_res["tile_sample_4"]), 4)
         if gui_res.get("qt_binding"):
             self.assertEqual(gui_proc.returncode, 0)
