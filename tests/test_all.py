@@ -2595,8 +2595,11 @@ class TestRepositoryV22(unittest.TestCase):
                 srv_b.shutdown()
                 srv_b.server_close()
 
-        # 4. Verify cross-platform first-run environment checker (Win / macOS / Linux) & prefs
+        # 4. Verify cross-platform first-run environment checker (Win / macOS / Linux) & stylesheets
         import mobile_scrcpy_gui as gui_mod  # noqa: E402
+
+        self.assertIn("EnvErrBadge", gui_mod.build_apple_stylesheet(False))
+        self.assertIn("EnvErrBadge", gui_mod.build_apple_stylesheet(True))
 
         win_rep = gui_mod.check_platform_environment(
             sys_name="Windows",

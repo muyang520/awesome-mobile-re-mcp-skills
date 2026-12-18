@@ -622,7 +622,7 @@ def build_apple_stylesheet(dark=False):
     }}
     QLabel#EnvErrBadge {{
         background-color: rgba(255, 59, 48, 0.14);
-        color: {p['danger']};
+        color: {p['danger_text']};
         border-radius: 6px;
         padding: 3px 8px;
         font-size: 11px;
@@ -999,10 +999,11 @@ if QT_BINDING is not None:
     class EnvCheckDialog(QtWidgets.QDialog):
         """First-run & on-demand platform dependency checker (Windows / macOS / Linux)."""
 
-        def __init__(self, report, parent=None, is_first_run=False):
+        def __init__(self, report, parent=None, is_first_run=False, save_prefs=True):
             super().__init__(parent)
             self._report = report
             self._is_first_run = is_first_run
+            self._save_prefs = save_prefs
             self.setWindowTitle(f"运行环境检查 · {report.get('platform_label', platform.system())}")
             self.setMinimumWidth(520)
             self.setMaximumWidth(580)
@@ -1181,13 +1182,20 @@ if QT_BINDING is not None:
                 self.parent()._apply_env_report(fresh, allow_auto_popup=False)
 
         def _on_close_ok(self):
-            prefs = load_gui_prefs()
-            if self.chk_dismiss.isChecked():
-                prefs["env_guide_dismissed_os"] = platform.system()
-            else:
-                prefs.pop("env_guide_dismissed_os", None)
-            save_gui_prefs(prefs)
             self.accept()
+
+        def done(self, result):
+            if self._save_prefs:
+                try:
+                    prefs = load_gui_prefs()
+                    if self.chk_dismiss.isChecked():
+                        prefs["env_guide_dismissed_os"] = platform.system()
+                    else:
+                        prefs.pop("env_guide_dismissed_os", None)
+                    save_gui_prefs(prefs)
+                except Exception:
+                    pass
+            super().done(result)
 
 
     class AddDeviceDialog(QtWidgets.QDialog):
@@ -1424,7 +1432,7 @@ if QT_BINDING is not None:
             "双击设备卡改 IP 重连 · 左键点击 / 实时长按 / 60Hz 跟手拖动 · 右键 Home · 拖入 .ipa / .apk 安装"
         )
 
-        def __init__(self, app_ref=None):
+        def __init__(self, app_ref=None, skip_startup_timers=False):
             super().__init__()
             self._app_ref = app_ref or QtWidgets.QApplication.instance()
             self.setWindowTitle(APP_NAME)
@@ -1457,12 +1465,14 @@ if QT_BINDING is not None:
                 f"scrcpy={'可用' if shutil.which('scrcpy') else '无'}"
             )
 
-            QtCore.QTimer.singleShot(80, self.refresh_devices)
-            QtCore.QTimer.singleShot(260, self._run_startup_env_check)
+            if not skip_startup_timers:
+                QtCore.QTimer.singleShot(80, self.refresh_devices)
+                QtCore.QTimer.singleShot(260, self._run_startup_env_check)
 
             self._reap_timer = QtCore.QTimer(self)
             self._reap_timer.timeout.connect(self._on_periodic_tick)
-            self._reap_timer.start(2200)
+            if not skip_startup_timers:
+                self._reap_timer.start(2200)
 
         # ---- Live System Theme Following ----
         def _apply_theme(self, force=False):
@@ -2221,9 +2231,69 @@ def run_self_check():
         positions = fleet.compute_tile_positions(4)
         env_rep = check_platform_environment()
         sc_st = ios_scrcpy.probe_scrcpy_status()
+        # Validate both Light and Dark stylesheets unconditionally (catches QSS KeyError even without Qt)
+        qss_light = build_apple_stylesheet(False)
+        qss_dark = build_apple_stylesheet(True)
+        ui_smoke_ok = False
+        ui_smoke_err = ""
+        if QT_BINDING is not None:
+            try:
+                os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+                app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+                win = MobileScrcpyWindow(app_ref=app, skip_startup_timers=True)
+                try:
+                    sample_ios = {
+                        "id": "wifi-192.168.0.201",
+                        "platform": "ios",
+                        "name": "iPhone",
+                        "model": "iPhone 8 Plus",
+                        "alias": "iPhone 8 Plus",
+                        "transport": "wifi",
+                        "wifi_ip": "192.168.0.201",
+                        "wifi_port": 8099,
+                        "agent_url": "http://192.168.0.201:8099",
+                        "token": "",
+                    }
+                    sample_and = {
+                        "id": "192.168.0.114:5555",
+                        "platform": "android",
+                        "serial": "192.168.0.114:5555",
+                        "name": "Redmi Note 11T Pro",
+                        "alias": "",
+                        "transport": "wifi",
+                        "wifi_ip": "192.168.0.114",
+                        "wifi_port": 5555,
+                    }
+                    win._render_devices([sample_and, sample_ios])
+                    for dlg in (
+                        AboutDialog(win),
+                        AddDeviceDialog(win),
+                        EditDeviceDialog(sample_ios, win),
+                        EditDeviceDialog(sample_and, win),
+                        EnvCheckDialog(env_rep, win, is_first_run=False, save_prefs=False),
+                    ):
+                        dlg.close()
+                        dlg.deleteLater()
+                    ui_smoke_ok = True
+                finally:
+                    win._reap_timer.stop()
+                    win.fleet.cleanup()
+                    win.close()
+                    win.deleteLater()
+            except Exception as exc:
+                ui_smoke_err = f"{type(exc).__name__}: {exc}"
         return {
-            "ok": QT_BINDING is not None and len(positions) == 4 and hub.port > 0,
+            "ok": (
+                QT_BINDING is not None
+                and len(positions) == 4
+                and hub.port > 0
+                and bool(qss_light)
+                and bool(qss_dark)
+                and ui_smoke_ok
+            ),
             "qt_binding": QT_BINDING,
+            "ui_smoke_ok": ui_smoke_ok,
+            "ui_smoke_error": ui_smoke_err,
             "system_dark_mode": detect_system_dark_mode(),
             "usbmux_available": usbmux.is_usbmux_available(),
             "adb_available": bool(shutil.which("adb")),

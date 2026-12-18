@@ -93,6 +93,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python mcp_servers/ios_re_mcp/package_standalone.py --onefile --native-dll-dir mcp_servers/ios_re_mcp/ios_scrcpy_native/dist/ios-scrcpy-windows-x64 --scrcpy-dir scrcpy_win64
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:QT_QPA_PLATFORM = "offscreen"
+          .\mcp_servers\ios_re_mcp\dist\MuScrcpy.exe --check --json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive -Path mcp_servers/ios_re_mcp/dist/MuScrcpy.exe -DestinationPath MuScrcpy-Windows-x64.zip -Force
       - uses: actions/upload-artifact@v4
         with:
@@ -231,6 +234,7 @@ jobs:
           python3 -m pip install --upgrade pip pyinstaller PySide6
           python3 mcp_servers/ios_re_mcp/package_standalone.py --zip
           codesign --verify --deep --strict "mcp_servers/ios_re_mcp/dist/MuScrcpy.app"
+          QT_QPA_PLATFORM=offscreen "./mcp_servers/ios_re_mcp/dist/MuScrcpy.app/Contents/MacOS/MuScrcpy" --check --json
       - uses: actions/upload-artifact@v4
         with:
           name: MuScrcpy-macOS-${{ matrix.arch }}
