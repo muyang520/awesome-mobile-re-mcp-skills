@@ -1,6 +1,6 @@
 # `ios-re-agent` — 超薄 SpringBoard 越狱 60 FPS 投屏、触控与键盘桥接 Tweak（Roothide / Rootless / Rootful）
 
-`ios-re-agent`（`v1.3.0`）是为本仓库 [`ios-re-mcp`](../mcp_servers/ios_re_mcp/README.md) 配套打造的 **46 KB 超薄 iOS 越狱端 Tweak**，面向 **Roothide（`iphoneos-arm64e`，优先适配 iPhone 13 Pro 等 A15+ 设备）、Rootless（`iphoneos-arm64`）与 Rootful（`iphoneos-arm`）** 三大越狱架构，彻底免除 Xcode 编译 WDA、7 天重签、`go-ios` 与 Appium。
+`ios-re-agent`（`v1.3.0`）是为本仓库 [`ios-re-mcp`](../mcp_servers/MuScrcpy/README.md) 配套打造的 **46 KB 超薄 iOS 越狱端 Tweak**，面向 **Roothide（`iphoneos-arm64e`，优先适配 iPhone 13 Pro 等 A15+ 设备）、Rootless（`iphoneos-arm64`）与 Rootful（`iphoneos-arm`）** 三大越狱架构，彻底免除 Xcode 编译 WDA、7 天重签、`go-ios` 与 Appium。
 
 ## 设计原则（为什么极轻、支持纯 Wi-Fi 且能稳跑 60 FPS？）
 
@@ -34,22 +34,22 @@
    - 将 `ios_agent/dist/roothide-mu_ios_agent_1.3.0_iphoneos-arm64e.deb` 通过 AirDrop 传到 iPhone，用 **Sileo / Zebra** 覆盖安装后点击 **Restart SpringBoard**（只需注销桌面，无需重启手机）。
 2. **启动可视化群控中心（免敲命令，插 USB 零 `iproxy` 自动发现多台 iPhone + Android）**：
    ```bash
-   python3 mcp_servers/ios_re_mcp/mobile_scrcpy_gui.py
+   python3 mcp_servers/MuScrcpy/mobile_scrcpy_gui.py
    ```
    在界面里一键点击 **「一键配对 Wi-Fi」** 即可开启手机 `en0:8099` 加密 Token 监听并保存到多设备库 `~/.ios_re_fleet.json`（权限 `0600`，同时向后兼容 `~/.ios_re_wifi.json`），之后拔掉 USB 即可多机无线 60 FPS 投屏与同步群控。
 3. **或使用命令行直连单机 / 多机平铺**：
    - **三平台原生独立窗口（推荐，脱离浏览器，类安卓 `scrcpy`）**：
      ```bash
      # 列出所有 USB/Wi-Fi iPhone 与 Android 设备
-     python3 mcp_servers/ios_re_mcp/ios_scrcpy.py --list
+     python3 mcp_servers/MuScrcpy/ios_scrcpy.py --list
      # 一键平铺多开全部在线手机
-     python3 mcp_servers/ios_re_mcp/ios_scrcpy.py --all
+     python3 mcp_servers/MuScrcpy/ios_scrcpy.py --all
      # 指定别名/UDID/IP 投屏（macOS 自动跑原生 IosScrcpy.app；Win/Linux 自动跑 C11+SDL2+FFmpeg）
-     python3 mcp_servers/ios_re_mcp/ios_scrcpy.py --wifi
+     python3 mcp_servers/MuScrcpy/ios_scrcpy.py --wifi
      ```
    - **备用：免编译浏览器极简 60 FPS 窗口（WebCodecs）**：
      ```bash
-     python3 mcp_servers/ios_re_mcp/live_viewer.py --wifi --open
+     python3 mcp_servers/MuScrcpy/live_viewer.py --wifi --open
      ```
 
 ## 暴露的本地 HTTP 端点（`127.0.0.1:8099` + 可选 Token 鉴权 `en0:8099`）

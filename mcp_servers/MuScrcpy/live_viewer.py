@@ -15,12 +15,12 @@ Features:
 
 Usage:
   # 1-time USB Wi-Fi pairing (enables en0 listener + random token, saves ~/.ios_re_wifi.json):
-  python3 mcp_servers/ios_re_mcp/live_viewer.py --pair-wifi --open
+  python3 mcp_servers/MuScrcpy/live_viewer.py --pair-wifi --open
   # Pure Wi-Fi thereafter (unplug USB! Works on Mac / Windows / Linux without iproxy):
-  python3 mcp_servers/ios_re_mcp/live_viewer.py --wifi --open
-  python3 mcp_servers/ios_re_mcp/live_viewer.py --agent-url http://192.168.x.x:8099 --token <TOKEN> --open
+  python3 mcp_servers/MuScrcpy/live_viewer.py --wifi --open
+  python3 mcp_servers/MuScrcpy/live_viewer.py --agent-url http://192.168.x.x:8099 --token <TOKEN> --open
   # USB mode:
-  python3 mcp_servers/ios_re_mcp/live_viewer.py --open
+  python3 mcp_servers/MuScrcpy/live_viewer.py --open
 """
 import argparse
 import base64
@@ -1493,7 +1493,7 @@ def make_handler(proxy, initial_fps=60, initial_width=540, initial_bitrate=35000
                         j = json.loads(body.decode("utf-8"))
                         if j.get("ok") and j.get("connect_url") and j.get("token"):
                             save_wifi_profile(j["connect_url"], j["token"], j.get("wifi_ip", ""), j.get("wifi_port", 8099))
-                            j["cli_hint"] = f"python3 mcp_servers/ios_re_mcp/live_viewer.py --agent-url {j['connect_url']} --token {j['token']} --open"
+                            j["cli_hint"] = f"python3 mcp_servers/MuScrcpy/live_viewer.py --agent-url {j['connect_url']} --token {j['token']} --open"
                             self._send_json(200, j)
                             return
                     except (UnicodeDecodeError, json.JSONDecodeError):
@@ -1548,8 +1548,8 @@ def main():
         proxy.set_wifi_endpoint(res["connect_url"], res["token"])
         print(f"[OK] Wi-Fi pairing saved -> {WIFI_PROFILE_PATH}", flush=True)
         print(f"[OK] You can unplug USB now! Future wireless launch:", flush=True)
-        print(f"     python3 mcp_servers/ios_re_mcp/live_viewer.py --wifi --open", flush=True)
-        print(f"     (On Windows/Linux): python3 mcp_servers/ios_re_mcp/live_viewer.py --agent-url {res['connect_url']} --token {res['token']} --open", flush=True)
+        print(f"     python3 mcp_servers/MuScrcpy/live_viewer.py --wifi --open", flush=True)
+        print(f"     (On Windows/Linux): python3 mcp_servers/MuScrcpy/live_viewer.py --agent-url {res['connect_url']} --token {res['token']} --open", flush=True)
 
     handler = make_handler(proxy, initial_fps=args.fps, initial_width=args.width, initial_bitrate=args.bitrate)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), handler)

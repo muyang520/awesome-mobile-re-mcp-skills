@@ -25,29 +25,29 @@
 3. **点击驱动选择**：
    - 推荐先将 [`ios_agent/dist/roothide-mu_ios_agent_1.3.0_iphoneos-arm64e.deb`](../../ios_agent/dist/roothide-mu_ios_agent_1.3.0_iphoneos-arm64e.deb)（Rootless / Rootful 见 `ios_agent/dist/`）安装到手机并 Respring；
    - 默认 `driver="auto"`：截图/坐标点击/滑动/硬件键/启停 App 优先走 **`ios_re_agent:8099`**（优先零 `iproxy` 原生 `usbmuxd` 或多机 Wi-Fi 配置 `~/.ios_re_fleet.json`），按文本/控件点击同时利用 **Frida UIKit** 透视绑定回调与静态地址（未装 `.deb` 时自动无缝降级到 `frida` / `witchan:8090` / `zxtouch:6000` / `wda:8100`）。
-   - **可视化多机群控中心（多台 iPhone + 多台 Android，免敲命令）**：运行 `python3 mcp_servers/ios_re_mcp/mobile_scrcpy_gui.py` 即可在 `QtScrcpy` 风格暗黑桌面端中统一管理多台 iPhone（USB/Wi-Fi）与 Android（ADB/Wi-Fi `scrcpy`），一键 Wi-Fi 配对、多窗口平铺、跨分辨率同步群控、JSON 宏录制回放、无损 MP4 录屏、拖拽安装 `.ipa`/`.apk` 与一键 Frida IDA 地址定位 / 砸壳。
+   - **可视化多机群控中心（多台 iPhone + 多台 Android，免敲命令）**：运行 `python3 mcp_servers/MuScrcpy/mobile_scrcpy_gui.py` 即可在 `QtScrcpy` 风格暗黑桌面端中统一管理多台 iPhone（USB/Wi-Fi）与 Android（ADB/Wi-Fi `scrcpy`），一键 Wi-Fi 配对、多窗口平铺、跨分辨率同步群控、JSON 宏录制回放、无损 MP4 录屏、拖拽安装 `.ipa`/`.apk` 与一键 Frida IDA 地址定位 / 砸壳。
 
 ## 启动与自检
 
 ```bash
 # 查看 11 个内置工具
-python3 mcp_servers/ios_re_mcp/server.py --list-tools
+python3 mcp_servers/MuScrcpy/server.py --list-tools
 
 # 通过 install.py 跑真实 MCP JSON-RPC 2.0 stdio 握手测试
 python3 install.py --doctor --profile ios-jb-auto-re --smoke-server ios-re-mcp
 
 # 首次插 USB 一键配对 Wi-Fi（之后即可彻底拔掉 USB，Mac / Win / Linux 通用 60 FPS）
-python3 mcp_servers/ios_re_mcp/live_viewer.py --pair-wifi
+python3 mcp_servers/MuScrcpy/live_viewer.py --pair-wifi
 
 # 推荐 1：QtScrcpy 风格多机可视化控制中心（多 iPhone + 多 Android，免命令行）
-python3 mcp_servers/ios_re_mcp/mobile_scrcpy_gui.py
+python3 mcp_servers/MuScrcpy/mobile_scrcpy_gui.py
 
 # 推荐 2：原生独立窗口 60 FPS（支持 --list / --device <别名|UDID|IP> / --all 多机平铺）
-python3 mcp_servers/ios_re_mcp/ios_scrcpy.py --wifi
-python3 mcp_servers/ios_re_mcp/ios_scrcpy.py --all
+python3 mcp_servers/MuScrcpy/ios_scrcpy.py --wifi
+python3 mcp_servers/MuScrcpy/ios_scrcpy.py --all
 
 # 备用：零编译跨平台浏览器极简 60 FPS 窗口（WebCodecs）
-python3 mcp_servers/ios_re_mcp/live_viewer.py --wifi --open
+python3 mcp_servers/MuScrcpy/live_viewer.py --wifi --open
 ```
 
 ### `ios_scrcpy.py`（Mac 原生 / Win+Linux SDL2+FFmpeg 原生）与 `mobile_scrcpy_gui.py` 操作说明

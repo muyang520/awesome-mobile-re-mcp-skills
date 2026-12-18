@@ -9,9 +9,9 @@ on:
       - "v*"
   pull_request:
     paths:
-      - "mcp_servers/ios_re_mcp/ios_scrcpy_native/**"
-      - "mcp_servers/ios_re_mcp/ios_scrcpy/**"
-      - "mcp_servers/ios_re_mcp/package_standalone.py"
+      - "mcp_servers/MuScrcpy/ios_scrcpy_native/**"
+      - "mcp_servers/MuScrcpy/ios_scrcpy/**"
+      - "mcp_servers/MuScrcpy/package_standalone.py"
 
 permissions:
   contents: write
@@ -54,7 +54,7 @@ jobs:
       - name: Build native C ios-scrcpy.exe & collect lean runtime DLLs (including sdl2-compat SDL3.dll)
         shell: msys2 {0}
         run: |
-          cd mcp_servers/ios_re_mcp/ios_scrcpy_native
+          cd mcp_servers/MuScrcpy/ios_scrcpy_native
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build --config Release
           mkdir -p dist/ios-scrcpy-windows-x64
@@ -91,12 +91,12 @@ jobs:
           $ErrorActionPreference = 'Stop'
           python -m pip install --upgrade pip pyinstaller PySide6
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python mcp_servers/ios_re_mcp/package_standalone.py --onefile --native-dll-dir mcp_servers/ios_re_mcp/ios_scrcpy_native/dist/ios-scrcpy-windows-x64 --scrcpy-dir scrcpy_win64
+          python mcp_servers/MuScrcpy/package_standalone.py --onefile --native-dll-dir mcp_servers/MuScrcpy/ios_scrcpy_native/dist/ios-scrcpy-windows-x64 --scrcpy-dir scrcpy_win64
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:QT_QPA_PLATFORM = "offscreen"
-          .\mcp_servers\ios_re_mcp\dist\MuScrcpy.exe --check --json
+          .\mcp_servers\MuScrcpy\dist\MuScrcpy.exe --check --json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Compress-Archive -Path mcp_servers/ios_re_mcp/dist/MuScrcpy.exe -DestinationPath MuScrcpy-Windows-x64.zip -Force
+          Compress-Archive -Path mcp_servers/MuScrcpy/dist/MuScrcpy.exe -DestinationPath MuScrcpy-Windows-x64.zip -Force
       - uses: actions/upload-artifact@v4
         with:
           name: MuScrcpy-Windows-x64
@@ -125,7 +125,7 @@ jobs:
             libgl1 libegl1 libxkbcommon-x11-0 libxcb-cursor0 libdbus-1-3 libfontconfig1
       - name: Build native C ios-scrcpy & collect portable multimedia libs
         run: |
-          cd mcp_servers/ios_re_mcp/ios_scrcpy_native
+          cd mcp_servers/MuScrcpy/ios_scrcpy_native
           ./build.sh
           SDL_VIDEODRIVER=dummy ./build/ios-scrcpy --self-test
           mkdir -p dist/ios-scrcpy-linux-x64
@@ -180,12 +180,12 @@ jobs:
           python3.9 -m venv /tmp/pyi-venv
           /tmp/pyi-venv/bin/python -m pip install --no-cache-dir --upgrade pip
           /tmp/pyi-venv/bin/python -m pip install --no-cache-dir pyinstaller "PySide6==6.8.3"
-          /tmp/pyi-venv/bin/python mcp_servers/ios_re_mcp/package_standalone.py \
+          /tmp/pyi-venv/bin/python mcp_servers/MuScrcpy/package_standalone.py \
             --onefile \
-            --native-dll-dir mcp_servers/ios_re_mcp/ios_scrcpy_native/dist/ios-scrcpy-linux-x64 \
+            --native-dll-dir mcp_servers/MuScrcpy/ios_scrcpy_native/dist/ios-scrcpy-linux-x64 \
             --scrcpy-dir scrcpy_linux64
           # Verify zero GLIBC >= 2.32 requirements on standalone binary, bundled libpython3.9 & native ios-scrcpy
-          for bin in mcp_servers/ios_re_mcp/dist/MuScrcpy mcp_servers/ios_re_mcp/ios_scrcpy_native/dist/ios-scrcpy-linux-x64/ios-scrcpy /usr/lib/x86_64-linux-gnu/libpython3.9.so.1.0; do
+          for bin in mcp_servers/MuScrcpy/dist/MuScrcpy mcp_servers/MuScrcpy/ios_scrcpy_native/dist/ios-scrcpy-linux-x64/ios-scrcpy /usr/lib/x86_64-linux-gnu/libpython3.9.so.1.0; do
             MAX_GLIBC=$(readelf -V "$bin" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu | tail -n 1 || true)
             echo "$bin max required glibc: ${MAX_GLIBC:-none}"
             if readelf -V "$bin" | grep -qE 'GLIBC_2\.(3[2-9]|[4-9][0-9])'; then
@@ -199,9 +199,9 @@ jobs:
               echo "$bin max required glibc: ${MAX_GLIBC:-none}"
             fi
           done
-          SDL_VIDEODRIVER=dummy ./mcp_servers/ios_re_mcp/ios_scrcpy_native/dist/ios-scrcpy-linux-x64/ios-scrcpy --self-test
-          QT_QPA_PLATFORM=offscreen ./mcp_servers/ios_re_mcp/dist/MuScrcpy --check --json
-          tar -czf MuScrcpy-Linux-x64.tar.gz -C mcp_servers/ios_re_mcp/dist MuScrcpy
+          SDL_VIDEODRIVER=dummy ./mcp_servers/MuScrcpy/ios_scrcpy_native/dist/ios-scrcpy-linux-x64/ios-scrcpy --self-test
+          QT_QPA_PLATFORM=offscreen ./mcp_servers/MuScrcpy/dist/MuScrcpy --check --json
+          tar -czf MuScrcpy-Linux-x64.tar.gz -C mcp_servers/MuScrcpy/dist MuScrcpy
       - uses: actions/upload-artifact@v4
         with:
           name: MuScrcpy-Linux-x64
@@ -222,7 +222,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build macOS IosScrcpy.app (Universal arm64+x86_64, native Apple GPU)
         run: |
-          cd mcp_servers/ios_re_mcp/ios_scrcpy
+          cd mcp_servers/MuScrcpy/ios_scrcpy
           ./build.sh
           codesign --verify --deep --strict build/IosScrcpy.app
           ./build/IosScrcpy.app/Contents/MacOS/IosScrcpy --self-test
@@ -232,13 +232,13 @@ jobs:
       - name: Package zero-Python standalone MuScrcpy.app + ZIP (no DMG)
         run: |
           python3 -m pip install --upgrade pip pyinstaller PySide6
-          python3 mcp_servers/ios_re_mcp/package_standalone.py --zip
-          codesign --verify --deep --strict "mcp_servers/ios_re_mcp/dist/MuScrcpy.app"
-          QT_QPA_PLATFORM=offscreen "./mcp_servers/ios_re_mcp/dist/MuScrcpy.app/Contents/MacOS/MuScrcpy" --check --json
+          python3 mcp_servers/MuScrcpy/package_standalone.py --zip
+          codesign --verify --deep --strict "mcp_servers/MuScrcpy/dist/MuScrcpy.app"
+          QT_QPA_PLATFORM=offscreen "./mcp_servers/MuScrcpy/dist/MuScrcpy.app/Contents/MacOS/MuScrcpy" --check --json
       - uses: actions/upload-artifact@v4
         with:
           name: MuScrcpy-macOS-${{ matrix.arch }}
-          path: mcp_servers/ios_re_mcp/dist/MuScrcpy-macOS-*.zip
+          path: mcp_servers/MuScrcpy/dist/MuScrcpy-macOS-*.zip
 
   release:
     name: Publish GitHub Release

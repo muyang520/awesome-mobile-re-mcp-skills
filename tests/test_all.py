@@ -176,7 +176,7 @@ class TestRepositoryV22(unittest.TestCase):
             "Memory.readU32",
             "Module.findExportByName",
         ]
-        for js in js_files + [os.path.join(REPO_ROOT, "mcp_servers", "ios_re_mcp", "frida_ui_agent.js")]:
+        for js in js_files + [os.path.join(REPO_ROOT, "mcp_servers", "MuScrcpy", "frida_ui_agent.js")]:
             src = read_text(js)
             for bad in banned_frida16:
                 self.assertNotIn(bad, src, f"Removed/deprecated Frida 17 API {bad} in {js}")
@@ -356,7 +356,7 @@ class TestRepositoryV22(unittest.TestCase):
                 for plat in ("linux", "darwin"):
                     run = subprocess.run([node_bin, "-e", harness, js, plat], capture_output=True, text=True)
                     self.assertEqual(run.returncode, 0, f"V8 mock execution failed for {js} ({plat}): {run.stderr}")
-            ui_agent = os.path.join(REPO_ROOT, "mcp_servers", "ios_re_mcp", "frida_ui_agent.js")
+            ui_agent = os.path.join(REPO_ROOT, "mcp_servers", "MuScrcpy", "frida_ui_agent.js")
             chk_ui = subprocess.run([node_bin, "--check", ui_agent], capture_output=True, text=True)
             self.assertEqual(chk_ui.returncode, 0, chk_ui.stderr)
             run_ui = subprocess.run([node_bin, "-e", harness, ui_agent, "darwin"], capture_output=True, text=True)
@@ -1511,9 +1511,9 @@ class TestRepositoryV22(unittest.TestCase):
             self.assertIn("(INCOMPLETE)", rpt.stdout)
 
     def test_17_ios_re_mcp_server_roothide_and_workflow(self):
-        server_path = os.path.join(REPO_ROOT, "mcp_servers", "ios_re_mcp", "server.py")
-        drivers_path = os.path.join(REPO_ROOT, "mcp_servers", "ios_re_mcp", "drivers.py")
-        addon_path = os.path.join(REPO_ROOT, "mcp_servers", "ios_re_mcp", "mitm_capture_addon.py")
+        server_path = os.path.join(REPO_ROOT, "mcp_servers", "MuScrcpy", "server.py")
+        drivers_path = os.path.join(REPO_ROOT, "mcp_servers", "MuScrcpy", "drivers.py")
+        addon_path = os.path.join(REPO_ROOT, "mcp_servers", "MuScrcpy", "mitm_capture_addon.py")
 
         # 1. Real MCP JSON-RPC 2.0 stdio handshake + tools/list + tools/call
         reqs = [
@@ -1840,7 +1840,7 @@ class TestRepositoryV22(unittest.TestCase):
         t = threading.Thread(target=httpd.serve_forever, daemon=True)
         t.start()
         try:
-            server_path = os.path.join(REPO_ROOT, "mcp_servers", "ios_re_mcp", "server.py")
+            server_path = os.path.join(REPO_ROOT, "mcp_servers", "MuScrcpy", "server.py")
             srv_spec = importlib.util.spec_from_file_location("ios_re_mcp_srv_agent_test", server_path)
             srv_mod = importlib.util.module_from_spec(srv_spec)
             srv_spec.loader.exec_module(srv_mod)
@@ -1945,7 +1945,7 @@ class TestRepositoryV22(unittest.TestCase):
         import urllib.error
         import urllib.request
 
-        mcp_dir = os.path.join(REPO_ROOT, "mcp_servers", "ios_re_mcp")
+        mcp_dir = os.path.join(REPO_ROOT, "mcp_servers", "MuScrcpy")
         scrcpy_dir = os.path.join(mcp_dir, "ios_scrcpy")
         for rel in (
             "live_viewer.py",
@@ -2380,7 +2380,7 @@ class TestRepositoryV22(unittest.TestCase):
         import time
         import urllib.request
 
-        mcp_dir = os.path.join(REPO_ROOT, "mcp_servers", "ios_re_mcp")
+        mcp_dir = os.path.join(REPO_ROOT, "mcp_servers", "MuScrcpy")
         for rel in (
             "usbmux.py",
             "fleet.py",

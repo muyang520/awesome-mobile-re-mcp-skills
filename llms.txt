@@ -13,7 +13,7 @@
 - [iOS RE MCP Profile](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/configs/mcp_config.ios-re.json)
 - [Android Auto-RE MCP Profile](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/configs/mcp_config.android-auto-re.json)
 - [iOS Jailbroken Auto-RE MCP Profile (3 servers, zero WDA/go-ios)](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/configs/mcp_config.ios-jb-auto-re.json)
-- [Bundled iOS RE MCP Server (`ios-re-mcp`, Roothide/Rootless/Rootful)](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/mcp_servers/ios_re_mcp/README.md)
+- [Bundled iOS RE MCP Server (`ios-re-mcp`, Roothide/Rootless/Rootful)](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/mcp_servers/MuScrcpy/README.md)
 - [iOS Auto-RE MCP Profile](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/configs/mcp_config.ios-auto-re.json)
 - [Full iOS Auto-RE Flow](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/skills/mobile-auto-re-orchestrator/references/ios-full-flow.md)
 - [Native SO / OLLVM / Crypto MCP Profile](https://github.com/muyang520/awesome-mobile-re-mcp-skills/blob/main/configs/mcp_config.so-ollvm-crypto.json)

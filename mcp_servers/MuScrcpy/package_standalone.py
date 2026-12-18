@@ -8,9 +8,9 @@ Packages `mobile_scrcpy_gui.py` + `IosScrcpy.app` / `ios-scrcpy` + icon assets i
   - Linux:   `dist/MuScrcpy` standalone ELF executable
 
 Usage:
-  python3 mcp_servers/ios_re_mcp/package_standalone.py
-  python3 mcp_servers/ios_re_mcp/package_standalone.py --zip
-  python3 mcp_servers/ios_re_mcp/package_standalone.py --onefile
+  python3 mcp_servers/MuScrcpy/package_standalone.py
+  python3 mcp_servers/MuScrcpy/package_standalone.py --zip
+  python3 mcp_servers/MuScrcpy/package_standalone.py --onefile
 """
 
 import argparse

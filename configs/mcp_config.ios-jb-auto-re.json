@@ -3,7 +3,7 @@
     "ios-re-mcp": {
       "command": "python3",
       "args": [
-        "mcp_servers/ios_re_mcp/server.py"
+        "mcp_servers/MuScrcpy/server.py"
       ]
     },
     "ida-pro-mcp": {

@@ -3,7 +3,7 @@
 
 [mcp_servers."ios-re-mcp"]
 command = "python3"
-args = ["mcp_servers/ios_re_mcp/server.py"]
+args = ["mcp_servers/MuScrcpy/server.py"]
 
 [mcp_servers."ida-pro-mcp"]
 command = "uvx"

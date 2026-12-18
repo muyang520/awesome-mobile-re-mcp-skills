@@ -15,7 +15,7 @@
 **方式 A（MSYS2 UCRT64 终端，最省心）**：
 ```bash
 pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-SDL2 mingw-w64-ucrt-x86_64-ffmpeg
-cd mcp_servers/ios_re_mcp/ios_scrcpy_native
+cd mcp_servers/MuScrcpy/ios_scrcpy_native
 ./build.sh
 ```
 
@@ -23,7 +23,7 @@ cd mcp_servers/ios_re_mcp/ios_scrcpy_native
 ```powershell
 vcpkg install sdl2:x64-windows ffmpeg:x64-windows
 $env:VCPKG_ROOT = "C:\vcpkg"
-.\mcp_servers\ios_re_mcp\ios_scrcpy_native\build.ps1
+.\mcp_servers\MuScrcpy\ios_scrcpy_native\build.ps1
 ```
 
 ### 2. Linux（Ubuntu / Debian / Arch / Fedora）
@@ -33,14 +33,14 @@ sudo apt update && sudo apt install -y build-essential cmake pkg-config libsdl2-
 # Fedora:  sudo dnf install -y gcc cmake pkgconf-pkg-config SDL2-devel ffmpeg-free-devel
 # Arch:    sudo pacman -S --needed base-devel cmake pkgconf sdl2 ffmpeg
 
-cd mcp_servers/ios_re_mcp/ios_scrcpy_native
+cd mcp_servers/MuScrcpy/ios_scrcpy_native
 ./build.sh
 ```
 
 ### 3. macOS（Homebrew）
 ```bash
 brew install cmake pkg-config sdl2 ffmpeg
-cd mcp_servers/ios_re_mcp/ios_scrcpy_native
+cd mcp_servers/MuScrcpy/ios_scrcpy_native
 ./build.sh
 ```
 
@@ -48,11 +48,11 @@ cd mcp_servers/ios_re_mcp/ios_scrcpy_native
 
 ```bash
 # 通过统一启动器（Windows / Linux 默认优先启动本原生程序；macOS 可加 --engine native）：
-python3 mcp_servers/ios_re_mcp/ios_scrcpy.py --wifi
+python3 mcp_servers/MuScrcpy/ios_scrcpy.py --wifi
 
 # 或直接运行编译出的可执行文件（无需 Python）：
-./mcp_servers/ios_re_mcp/ios_scrcpy_native/build/ios-scrcpy --wifi
-./mcp_servers/ios_re_mcp/ios_scrcpy_native/build/ios-scrcpy --agent-url http://192.168.x.x:8099 --token <TOKEN>
+./mcp_servers/MuScrcpy/ios_scrcpy_native/build/ios-scrcpy --wifi
+./mcp_servers/MuScrcpy/ios_scrcpy_native/build/ios-scrcpy --agent-url http://192.168.x.x:8099 --token <TOKEN>
 ```
 
 - **鼠标与拖拽**：左键单击 = 点按，左键拖动 = 滑动，滚轮 = 滑屏，右键 = Home，拖入 `.ipa` = 一键安装

@@ -9,7 +9,7 @@ node_modules/
 .theos/
 ios_agent/packages/
 ios_agent/obj/
-mcp_servers/ios_re_mcp/build/
-mcp_servers/ios_re_mcp/dist/
-mcp_servers/ios_re_mcp/ios_scrcpy/build/
-mcp_servers/ios_re_mcp/ios_scrcpy_native/build/
+mcp_servers/MuScrcpy/build/
+mcp_servers/MuScrcpy/dist/
+mcp_servers/MuScrcpy/ios_scrcpy/build/
+mcp_servers/MuScrcpy/ios_scrcpy_native/build/

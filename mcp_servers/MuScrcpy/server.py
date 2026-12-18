@@ -9,8 +9,8 @@
   - Authorized IPA FairPlay `cryptid` gate (`macho_ipa_triage`), Frida 17 runtime probes, ASLR math, and SHA-256 `evidence_bus`
 
 Usage:
-  python3 mcp_servers/ios_re_mcp/server.py
-  python3 mcp_servers/ios_re_mcp/server.py --list-tools
+  python3 mcp_servers/MuScrcpy/server.py
+  python3 mcp_servers/MuScrcpy/server.py --list-tools
 """
 import argparse
 import hashlib

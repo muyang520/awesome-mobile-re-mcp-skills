@@ -12,8 +12,8 @@ Features:
 Author: 沐阳 (GitHub: muyang520 | Bilibili: 和沐阳学逆向与Ai | WeChat: Ays971124)
 
 Usage:
-  python3 mcp_servers/ios_re_mcp/mobile_scrcpy_gui.py
-  python3 mcp_servers/ios_re_mcp/mobile_scrcpy_gui.py --check --json
+  python3 mcp_servers/MuScrcpy/mobile_scrcpy_gui.py
+  python3 mcp_servers/MuScrcpy/mobile_scrcpy_gui.py --check --json
 """
 
 import argparse

@@ -7,10 +7,10 @@ Pure Python 3 standard library.
 - Automatically discovers USB `iproxy` OR saved Wi-Fi profile (`~/.ios_re_wifi.json`).
 
 Usage:
-  python3 mcp_servers/ios_re_mcp/ios_scrcpy.py
-  python3 mcp_servers/ios_re_mcp/ios_scrcpy.py --wifi
-  python3 mcp_servers/ios_re_mcp/ios_scrcpy.py --engine native --wifi
-  python3 mcp_servers/ios_re_mcp/ios_scrcpy.py --check --json
+  python3 mcp_servers/MuScrcpy/ios_scrcpy.py
+  python3 mcp_servers/MuScrcpy/ios_scrcpy.py --wifi
+  python3 mcp_servers/MuScrcpy/ios_scrcpy.py --engine native --wifi
+  python3 mcp_servers/MuScrcpy/ios_scrcpy.py --check --json
 """
 import argparse
 import json
@@ -84,7 +84,7 @@ def ensure_native_built(force=False, quiet=False):
     cmake_exe = shutil.which("cmake")
     if not cmake_exe:
         raise RuntimeError(
-            "cmake not found in PATH. See `mcp_servers/ios_re_mcp/ios_scrcpy_native/README.md` "
+            "cmake not found in PATH. See `mcp_servers/MuScrcpy/ios_scrcpy_native/README.md` "
             "to install CMake + SDL2 + FFmpeg (or use `live_viewer.py --wifi --open`)."
         )
     if not quiet:
