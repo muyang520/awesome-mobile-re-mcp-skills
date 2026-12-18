@@ -110,6 +110,7 @@ static NSDictionary<NSString *, NSString *> *parseQueryParams(NSString *fullPath
     dispatch_source_t _wifiAcceptSource;
     dispatch_source_t _wifiWatchTimer;
     BOOL _wifiEnabled;
+    BOOL _wifiAuthRequired;
     NSString *_wifiToken;
     NSString *_boundWiFiIP;
     NSNetService *_bonjourService;
@@ -135,7 +136,8 @@ static NSDictionary<NSString *, NSString *> *parseQueryParams(NSString *fullPath
         _wifiListenFd = -1;
         _acceptQueue = dispatch_queue_create("com.muyang.iosreagent.accept", DISPATCH_QUEUE_SERIAL);
         _workerQueue = dispatch_queue_create("com.muyang.iosreagent.worker", DISPATCH_QUEUE_CONCURRENT);
-        _wifiEnabled = NO;
+        _wifiEnabled = YES;
+        _wifiAuthRequired = NO;
         _wifiToken = @"";
         _boundWiFiIP = @"";
     }
@@ -146,12 +148,17 @@ static NSDictionary<NSString *, NSString *> *parseQueryParams(NSString *fullPath
 
 - (void)_loadWiFiPrefsLocked {
     NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:kPrefsPath];
-    if (![d isKindOfClass:[NSDictionary class]]) return;
-    _wifiEnabled = [d[@"wifi_enabled"] boolValue];
+    if (![d isKindOfClass:[NSDictionary class]]) {
+        _wifiEnabled = YES;
+        _wifiAuthRequired = NO;
+        return;
+    }
+    _wifiEnabled = (d[@"wifi_enabled"] != nil) ? [d[@"wifi_enabled"] boolValue] : YES;
+    _wifiAuthRequired = (d[@"wifi_auth_required"] != nil) ? [d[@"wifi_auth_required"] boolValue] : NO;
     NSString *tok = [d[@"wifi_token"] isKindOfClass:[NSString class]] ? d[@"wifi_token"] : @"";
     if (tok.length >= 16) {
         _wifiToken = [tok copy];
-    } else if (_wifiEnabled) {
+    } else if (_wifiEnabled && _wifiAuthRequired) {
         _wifiToken = generateRandomHexToken();
         [self _saveWiFiPrefsLocked];
     }
@@ -160,6 +167,7 @@ static NSDictionary<NSString *, NSString *> *parseQueryParams(NSString *fullPath
 - (void)_saveWiFiPrefsLocked {
     NSDictionary *d = @{
         @"wifi_enabled": @(_wifiEnabled),
+        @"wifi_auth_required": @(_wifiAuthRequired),
         @"wifi_token": _wifiToken ?: @"",
     };
     [d writeToFile:kPrefsPath atomically:YES];
@@ -217,7 +225,7 @@ static NSDictionary<NSString *, NSString *> *parseQueryParams(NSString *fullPath
 }
 
 - (BOOL)_ensureWiFiListenerLocked {
-    if (!_wifiEnabled || _wifiToken.length < 16) {
+    if (!_wifiEnabled || (_wifiAuthRequired && _wifiToken.length < 16)) {
         [self _stopWiFiListenerLocked];
         return NO;
     }
@@ -275,7 +283,8 @@ static NSDictionary<NSString *, NSString *> *parseQueryParams(NSString *fullPath
     });
     dispatch_resume(_wifiAcceptSource);
     [self _publishBonjourLockedForIP:_boundWiFiIP];
-    NSLog(@"[IosReAgent] Wi-Fi LAN listener active on %@:%u (token auth required)", _boundWiFiIP, _port);
+    NSLog(@"[IosReAgent] Wi-Fi LAN listener active on %@:%u (%@)",
+          _boundWiFiIP, _port, _wifiAuthRequired ? @"token auth required" : @"open on private LAN");
     return YES;
 }
 
@@ -308,6 +317,7 @@ static NSDictionary<NSString *, NSString *> *parseQueryParams(NSString *fullPath
         NSString *curIP = _boundWiFiIP.length ? _boundWiFiIP : (detectWiFiIPv4Address(NULL) ?: @"");
         return @{
             @"wifi_enabled": @(_wifiEnabled),
+            @"wifi_auth_required": @(_wifiAuthRequired),
             @"wifi_listening": @(_wifiListenFd >= 0),
             @"wifi_ip": curIP,
             @"wifi_port": @(_port),
@@ -495,28 +505,37 @@ static NSDictionary<NSString *, NSString *> *parseQueryParams(NSString *fullPath
     NSString *path = [[fullPath componentsSeparatedByString:@"?"] firstObject] ?: @"/";
     NSDictionary<NSString *, NSString *> *query = parseQueryParams(fullPath);
 
-    // Enforce strict constant-time token auth on EVERY request arriving via Wi-Fi LAN interface.
+    // Private LAN Wi-Fi listener; enforce constant-time X-Auth-Token only when auth is explicitly enabled.
     if (isWiFi) {
-        NSString *provided = headers[@"x-auth-token"];
-        if (!provided.length) {
-            NSString *auth = headers[@"authorization"];
-            if (auth.length > 7 && [[[auth substringToIndex:7] lowercaseString] isEqualToString:@"bearer "]) {
-                provided = [auth substringFromIndex:7];
-            }
-        }
-        if (!provided.length) {
-            provided = query[@"token"];
-        }
         NSString *expectedToken = nil;
         BOOL enabled = NO;
+        BOOL authRequired = NO;
         @synchronized (self) {
             enabled = _wifiEnabled;
+            authRequired = _wifiAuthRequired;
             expectedToken = _wifiToken;
         }
-        if (!enabled || !constantTimeEquals(provided, expectedToken)) {
-            [self _sendJSONToFd:fd status:401 object:@{@"ok": @NO, @"error": @"Unauthorized: valid X-Auth-Token required for Wi-Fi access"}];
+        if (!enabled) {
+            [self _sendJSONToFd:fd status:403 object:@{@"ok": @NO, @"error": @"Wi-Fi access is disabled"}];
             close(fd);
             return;
+        }
+        if (authRequired) {
+            NSString *provided = headers[@"x-auth-token"];
+            if (!provided.length) {
+                NSString *auth = headers[@"authorization"];
+                if (auth.length > 7 && [[[auth substringToIndex:7] lowercaseString] isEqualToString:@"bearer "]) {
+                    provided = [auth substringFromIndex:7];
+                }
+            }
+            if (!provided.length) {
+                provided = query[@"token"];
+            }
+            if (!constantTimeEquals(provided, expectedToken)) {
+                [self _sendJSONToFd:fd status:401 object:@{@"ok": @NO, @"error": @"Unauthorized: valid X-Auth-Token required for Wi-Fi access"}];
+                close(fd);
+                return;
+            }
         }
     }
 
@@ -543,6 +562,9 @@ static NSDictionary<NSString *, NSString *> *parseQueryParams(NSString *fullPath
         NSString *customTok = [jsonBody[@"token"] isKindOfClass:[NSString class]] ? jsonBody[@"token"] : nil;
         NSMutableDictionary *resp = [NSMutableDictionary dictionary];
         @synchronized (self) {
+            if (jsonBody[@"require_auth"] != nil && !isWiFi) {
+                _wifiAuthRequired = [jsonBody[@"require_auth"] boolValue];
+            }
             if (reqEnable) {
                 if (customTok.length >= 16 && !isWiFi) {
                     _wifiToken = [customTok copy];
@@ -561,6 +583,7 @@ static NSDictionary<NSString *, NSString *> *parseQueryParams(NSString *fullPath
             }
             resp[@"ok"] = @YES;
             resp[@"wifi_enabled"] = @(_wifiEnabled);
+            resp[@"wifi_auth_required"] = @(_wifiAuthRequired);
             resp[@"wifi_listening"] = @(_wifiListenFd >= 0);
             NSString *curIP = _boundWiFiIP.length ? _boundWiFiIP : (detectWiFiIPv4Address(NULL) ?: @"");
             resp[@"wifi_ip"] = curIP;

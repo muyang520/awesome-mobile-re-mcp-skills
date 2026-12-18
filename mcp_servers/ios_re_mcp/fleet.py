@@ -371,7 +371,7 @@ class FleetManager:
                 "model": model_pretty,
                 "os_version": f"iOS {ios_ver}" if ios_ver else "iOS",
                 "jb_scheme": jb,
-                "transport": "usb+wifi" if (wifi_on and sv.get("token")) else "usb",
+                "transport": "usb+wifi" if (wifi_on and (sv.get("token") or (health or {}).get("wifi_auth_required") is False)) else "usb",
                 "usb_connected": True,
                 "agent_ready": bool(health),
                 "online": bool(health),
@@ -501,7 +501,7 @@ class FleetManager:
         if not resp["ok"] or not isinstance(resp.get("json"), dict):
             return {"ok": False, "error": resp.get("error") or f"HTTP {resp['status']}"}
         j = resp["json"]
-        if not j.get("ok") or not j.get("connect_url") or not j.get("token"):
+        if not j.get("ok") or not j.get("connect_url") or (j.get("wifi_auth_required", True) and not j.get("token")):
             return {"ok": False, "error": f"iPhone Wi-Fi pairing failed (check Wi-Fi connected & v1.2.0+): {j}"}
 
         resolved_udid = udid
@@ -525,7 +525,7 @@ class FleetManager:
                 "agent_url": j["connect_url"],
                 "wifi_ip": j.get("wifi_ip", ""),
                 "wifi_port": int(j.get("wifi_port") or 8099),
-                "token": j["token"],
+                "token": "" if j.get("wifi_auth_required") is False else str(j.get("token") or ""),
             },
             path=self.registry_path,
             legacy_path=self.legacy_wifi_path,

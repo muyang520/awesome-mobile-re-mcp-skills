@@ -718,7 +718,7 @@ if QT_BINDING is not None:
             lay.addWidget(self.edit_ip)
 
             self.edit_tok = QtWidgets.QLineEdit()
-            self.edit_tok.setPlaceholderText("X-Auth-Token（手机直连 Wi-Fi 必填，局域网转发可留空）")
+            self.edit_tok.setPlaceholderText("X-Auth-Token（可选，新版免鉴权插件直接留空）")
             lay.addWidget(self.edit_tok)
 
             self.edit_alias = QtWidgets.QLineEdit()
@@ -852,7 +852,7 @@ if QT_BINDING is not None:
             self.edit_tok = QtWidgets.QLineEdit(
                 str(dev.get("token") or "") if initial_token is None else str(initial_token)
             )
-            self.edit_tok.setPlaceholderText("X-Auth-Token（手机直连 Wi-Fi 必填，局域网转发可留空）")
+            self.edit_tok.setPlaceholderText("X-Auth-Token（可选，新版免鉴权插件直接留空）")
             self.edit_tok.returnPressed.connect(self._on_submit)
             if is_ios:
                 lbl_tok = QtWidgets.QLabel("X-Auth-Token（可选）")
