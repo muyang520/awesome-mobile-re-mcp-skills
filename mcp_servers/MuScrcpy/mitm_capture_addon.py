@@ -109,6 +109,7 @@ class IosReCaptureAddon:
         flows_dir = os.path.join(capture_dir, "flows")
         os.makedirs(flows_dir, exist_ok=True)
         raw_http_path = os.path.join(flows_dir, f"{flow_id}.http")
+        raw_resp_path = os.path.join(flows_dir, f"{flow_id}.resp.http")
 
         lines = [f"{req.method} {path} HTTP/1.1", f"Host: {host}"]
         req_headers = {}
@@ -116,28 +117,79 @@ class IosReCaptureAddon:
             if k.lower() != "host":
                 lines.append(f"{k}: {v}")
             req_headers[k] = v
-        body_bytes = req.raw_content or b""
-        raw_req_bytes = ("\r\n".join(lines) + "\r\n\r\n").encode("utf-8", errors="replace") + body_bytes
+        raw_body_bytes = req.raw_content or b""
+        try:
+            decoded_req_body = req.get_content(strict=False)
+            if decoded_req_body is None:
+                decoded_req_body = raw_body_bytes
+        except Exception:
+            decoded_req_body = raw_body_bytes
+        cap_limit = 512 * 1024
+        raw_req_bytes = ("\r\n".join(lines) + "\r\n\r\n").encode("utf-8", errors="replace") + decoded_req_body[:cap_limit]
         with open(raw_http_path, "wb") as hf:
             hf.write(raw_req_bytes)
 
-        resp_bytes = (resp.raw_content or b"") if resp else b""
+        resp_raw_bytes = (resp.raw_content or b"") if resp else b""
+        resp_headers = {}
+        resp_content_type = ""
+        resp_reason = ""
+        if resp is not None:
+            resp_reason = getattr(resp, "reason", "") or ""
+            resp_lines = [f"HTTP/1.1 {resp.status_code} {resp_reason}".strip()]
+            for k, v in resp.headers.items(multi=True):
+                resp_lines.append(f"{k}: {v}")
+                resp_headers[k] = v
+                if k.lower() == "content-type" and not resp_content_type:
+                    resp_content_type = v.split(";", 1)[0].strip()
+            try:
+                decoded_resp_body = resp.get_content(strict=False)
+                if decoded_resp_body is None:
+                    decoded_resp_body = resp_raw_bytes
+            except Exception:
+                decoded_resp_body = resp_raw_bytes
+            raw_resp_out = ("\r\n".join(resp_lines) + "\r\n\r\n").encode("utf-8", errors="replace") + decoded_resp_body[:cap_limit]
+            with open(raw_resp_path, "wb") as rf:
+                rf.write(raw_resp_out)
+        else:
+            raw_resp_path = ""
+
+        duration_ms = None
+        try:
+            t_start = getattr(req, "timestamp_start", None)
+            t_end = getattr(resp, "timestamp_end", None) if resp else None
+            if t_start and t_end and t_end >= t_start:
+                duration_ms = int(round((t_end - t_start) * 1000))
+        except Exception:
+            duration_ms = None
+
+        scheme = getattr(req, "scheme", "") or "http"
+        pretty_url = getattr(req, "pretty_url", "") or f"{scheme}://{host}{path}"
+
         record = {
             "flow_id": flow_id,
             "captured_at": _utc_now(),
             "epoch": time.time(),
             "correlation_id": cfg.get("correlation_id") or "",
+            "scheme": scheme,
+            "url": pretty_url,
             "method": req.method,
             "host": host,
             "path": path.split("?", 1)[0],
             "full_path": path,
             "status_code": resp.status_code if resp else None,
+            "status_reason": resp_reason,
+            "content_type": resp_content_type,
+            "duration_ms": duration_ms,
             "request_headers": req_headers,
-            "request_size": len(body_bytes),
-            "request_sha256": hashlib.sha256(raw_req_bytes).hexdigest(),
-            "response_size": len(resp_bytes),
-            "response_sha256": hashlib.sha256(resp_bytes).hexdigest(),
+            "response_headers": resp_headers,
+            "request_size": len(raw_body_bytes),
+            "request_sha256": hashlib.sha256(
+                ("\r\n".join(lines) + "\r\n\r\n").encode("utf-8", errors="replace") + raw_body_bytes
+            ).hexdigest(),
+            "response_size": len(resp_raw_bytes),
+            "response_sha256": hashlib.sha256(resp_raw_bytes).hexdigest(),
             "raw_http_path": raw_http_path,
+            "raw_resp_path": raw_resp_path,
         }
         index_path = os.path.join(capture_dir, "flows.jsonl")
         with open(index_path, "a", encoding="utf-8") as jf:

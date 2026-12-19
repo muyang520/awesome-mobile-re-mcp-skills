@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Cross-platform standalone executable packager for MuScrcpy (macOS / Windows / Linux).
 
-Packages `mobile_scrcpy_gui.py` + `IosScrcpy.app` / `ios-scrcpy` + icon assets into a
-100% self-contained native application (ZERO Python installation required on target machine):
+Packages `mobile_scrcpy_gui.py` + unified native `ios-scrcpy` + icon assets into a
+100% self-contained native application (ZERO Python / ZERO Homebrew required on target machine):
   - macOS:   `dist/MuScrcpy.app` (+ optional `--zip` -> `dist/MuScrcpy-macOS-<arch>.zip`)
   - Windows: `dist/MuScrcpy.exe` (single-file standalone with embedded icon & `ios-scrcpy.exe`)
   - Linux:   `dist/MuScrcpy` standalone ELF executable
@@ -37,27 +37,30 @@ def _run(cmd, cwd=None):
 
 def _ensure_mirror_binaries():
     sys_name = platform.system()
+    exe = "ios-scrcpy.exe" if sys_name == "Windows" else "ios-scrcpy"
+    native_dir = os.path.join(SCRIPT_DIR, "ios_scrcpy_native")
+    native_build = os.path.join(native_dir, "build")
+    native_dist = os.path.join(native_dir, "dist", "ios-scrcpy-windows-x64")
+
     if sys_name == "Darwin":
-        mac_dir = os.path.join(SCRIPT_DIR, "ios_scrcpy")
-        mac_build = os.path.join(mac_dir, "build.sh")
-        mac_bin = os.path.join(mac_dir, "build", "IosScrcpy.app", "Contents", "MacOS", "IosScrcpy")
-        needs_build = not os.path.isfile(mac_bin)
+        bin_p = os.path.join(native_build, exe)
+        needs_build = not os.path.isfile(bin_p)
         if not needs_build:
-            bin_mt = os.path.getmtime(mac_bin)
-            for src in (
-                os.path.join(mac_dir, "IosScrcpy.m"),
-                os.path.join(mac_dir, "Info.plist"),
-                os.path.join(ASSETS_DIR, "AppIcon.icns"),
-            ):
+            bin_mt = os.path.getmtime(bin_p)
+            src_dir = os.path.join(native_dir, "src")
+            watch = [os.path.join(native_dir, "CMakeLists.txt")]
+            if os.path.isdir(src_dir):
+                for fn in os.listdir(src_dir):
+                    if fn.endswith((".c", ".h", ".m")):
+                        watch.append(os.path.join(src_dir, fn))
+            for src in watch:
                 if os.path.isfile(src) and os.path.getmtime(src) > bin_mt:
                     needs_build = True
                     break
-        if needs_build and os.path.isfile(mac_build):
-            _run(["/bin/bash", mac_build])
+        if needs_build and shutil.which("cmake"):
+            _run(["cmake", "-S", native_dir, "-B", native_build, "-DCMAKE_BUILD_TYPE=Release"])
+            _run(["cmake", "--build", native_build, "--config", "Release"])
 
-    exe = "ios-scrcpy.exe" if sys_name == "Windows" else "ios-scrcpy"
-    native_build = os.path.join(SCRIPT_DIR, "ios_scrcpy_native", "build")
-    native_dist = os.path.join(SCRIPT_DIR, "ios_scrcpy_native", "dist", "ios-scrcpy-windows-x64")
     for cand in (
         os.path.join(native_build, exe),
         os.path.join(native_build, "Release", exe),
@@ -66,6 +69,53 @@ def _ensure_mirror_binaries():
         if os.path.isfile(cand):
             return cand
     return None
+
+
+def _stage_macos_native_with_dylibs(native_bin, stage_dir):
+    """Copy `ios-scrcpy` + all non-system Homebrew dylibs (e.g. libSDL2) and rewrite load paths to `@loader_path`."""
+    if os.path.exists(stage_dir):
+        shutil.rmtree(stage_dir)
+    os.makedirs(stage_dir, exist_ok=True)
+    staged_bin = os.path.join(stage_dir, "ios-scrcpy")
+    shutil.copy2(native_bin, staged_bin)
+    os.chmod(staged_bin, 0o755)
+
+    def _otool_deps(path):
+        out = subprocess.check_output(["otool", "-L", path], text=True)
+        deps = []
+        for ln in out.splitlines()[1:]:
+            dep = ln.strip().split(" ")[0]
+            if not dep or dep.startswith(("/usr/lib/", "/System/", "@")):
+                continue
+            if os.path.exists(dep):
+                deps.append(dep)
+        return deps
+
+    copied = {}  # orig_dep_path -> staged_basename
+    queue = [(staged_bin, native_bin)]
+    visited_files = {staged_bin}
+
+    while queue:
+        cur_staged, cur_orig = queue.pop(0)
+        for dep in _otool_deps(cur_orig):
+            bn = os.path.basename(dep)
+            dst = os.path.join(stage_dir, bn)
+            if bn not in copied.values():
+                shutil.copy2(os.path.realpath(dep), dst)
+                os.chmod(dst, 0o755)
+                _run(["install_name_tool", "-id", f"@loader_path/{bn}", dst])
+                if dst not in visited_files:
+                    visited_files.add(dst)
+                    queue.append((dst, os.path.realpath(dep)))
+            copied[dep] = bn
+            _run(["install_name_tool", "-change", dep, f"@loader_path/{bn}", cur_staged])
+
+    if shutil.which("codesign"):
+        for fn in sorted(os.listdir(stage_dir)):
+            fp = os.path.join(stage_dir, fn)
+            if os.path.isfile(fp):
+                _run(["codesign", "--force", "--sign", "-", fp])
+    return stage_dir
 
 
 def main():
@@ -115,20 +165,33 @@ def main():
     elif sys_name == "Windows" and os.path.isfile(ico):
         cmd.extend(["--icon", ico])
 
-    # Bundle icon assets + Frida dump script
+    # Bundle icon assets + Frida dump script + all 9 Mobile RE Skills (for built-in AI Workbench)
     if os.path.isdir(ASSETS_DIR):
         cmd.extend(["--add-data", f"{ASSETS_DIR}{sep}assets"])
     dump_py = os.path.join(REPO_ROOT, "skills", "ios-macho-re", "scripts", "frida_dump_ipa.py")
     if os.path.isfile(dump_py):
         cmd.extend(["--add-data", f"{dump_py}{sep}bundled_scripts"])
+    skills_dir = os.path.join(REPO_ROOT, "skills")
+    if os.path.isdir(skills_dir):
+        cmd.extend(["--add-data", f"{skills_dir}{sep}bundled_skills"])
+    mitm_addon = os.path.join(SCRIPT_DIR, "mitm_capture_addon.py")
+    if os.path.isfile(mitm_addon):
+        cmd.extend(["--add-data", f"{mitm_addon}{sep}."])
 
-    # Bundle native C mirror binary (macOS IosScrcpy.app is copied cleanly into Contents/Helpers/ post-bundle)
+    # Bundle unified native `ios-scrcpy` binary (+ portable SDL2/FFmpeg libs)
     if not native_bin and args.native_dll_dir and sys_name == "Windows":
         cand_exe = os.path.join(os.path.abspath(args.native_dll_dir), "ios-scrcpy.exe")
         if os.path.isfile(cand_exe):
             native_bin = cand_exe
     if native_bin and os.path.isfile(native_bin):
-        cmd.extend(["--add-binary", f"{native_bin}{sep}bundled_bin"])
+        if sys_name == "Darwin":
+            mac_stage = _stage_macos_native_with_dylibs(native_bin, os.path.join(WORK_DIR, "mac_native_stage"))
+            for fn in sorted(os.listdir(mac_stage)):
+                fp = os.path.join(mac_stage, fn)
+                if os.path.isfile(fp):
+                    cmd.extend(["--add-binary", f"{fp}{sep}bundled_bin"])
+        else:
+            cmd.extend(["--add-binary", f"{native_bin}{sep}bundled_bin"])
     bundled_bin_dlls = set()
     if args.native_dll_dir and os.path.isdir(args.native_dll_dir):
         dll_dir = os.path.abspath(args.native_dll_dir)
@@ -153,8 +216,22 @@ def main():
         if "sdl2.dll" in bundled_bin_dlls and "sdl3.dll" not in bundled_bin_dlls and os.path.isfile(sdl3_p):
             cmd.extend(["--add-binary", f"{sdl3_p}{sep}bundled_bin"])
 
+    # Bundle self-developed Go `muproxy-core` zero-dependency HTTPS MITM engine
+    muproxy_src = os.path.join(SCRIPT_DIR, "muproxy_core")
+    muproxy_exe = "muproxy-core.exe" if sys_name == "Windows" else "muproxy-core"
+    muproxy_bin = os.path.join(muproxy_src, "build", muproxy_exe)
+    go_bin = shutil.which("go") or ("/usr/local/bin/go" if os.path.isfile("/usr/local/bin/go") else None) or ("/opt/homebrew/bin/go" if os.path.isfile("/opt/homebrew/bin/go") else None)
+    if os.path.isdir(muproxy_src) and go_bin:
+        os.makedirs(os.path.dirname(muproxy_bin), exist_ok=True)
+        go_env = os.environ.copy()
+        go_env["CGO_ENABLED"] = "0"
+        print(f"+ CGO_ENABLED=0 {go_bin} build -trimpath -ldflags=-s -w -o {muproxy_bin} .", flush=True)
+        subprocess.run([go_bin, "build", "-trimpath", "-ldflags=-s -w", "-o", muproxy_bin, "."], cwd=muproxy_src, env=go_env, check=True)
+    if os.path.isfile(muproxy_bin):
+        cmd.extend(["--add-binary", f"{muproxy_bin}{sep}bundled_bin"])
+
     # Local helper modules
-    for mod in ("drivers", "fleet", "ios_scrcpy", "usbmux"):
+    for mod in ("drivers", "fleet", "ios_scrcpy", "usbmux", "re_agent", "ai_workbench_ui", "traffic_ui", "muproxy_utils", "ui_theme", "mcp_bridge"):
         cmd.extend(["--hidden-import", mod])
 
     # Trim heavy unused Qt / scientific modules so the standalone app stays lean & fast
@@ -174,22 +251,14 @@ def main():
 
     if sys_name == "Darwin":
         app_bundle = os.path.join(DIST_DIR, f"{app_name}.app")
-        # Copy IosScrcpy.app cleanly into Contents/Helpers/IosScrcpy.app (Apple official nested bundle location, zero symlinks!)
-        mac_helper_src = os.path.join(SCRIPT_DIR, "ios_scrcpy", "build", "IosScrcpy.app")
-        if os.path.isdir(mac_helper_src):
-            helper_dst = os.path.join(app_bundle, "Contents", "Helpers", "IosScrcpy.app")
-            os.makedirs(os.path.dirname(helper_dst), exist_ok=True)
-            if os.path.exists(helper_dst):
-                shutil.rmtree(helper_dst)
-            shutil.copytree(mac_helper_src, helper_dst, symlinks=False)
-        # Ensure embedded IosScrcpy & ios-scrcpy retain executable bit inside the bundle
+        # Ensure embedded ios-scrcpy, muproxy-core & dylibs retain executable bit inside the bundle
         for root_d, _dirs, files in os.walk(app_bundle):
             for fn in files:
-                if fn in ("IosScrcpy", "ios-scrcpy"):
+                if fn in ("ios-scrcpy", "muproxy-core") or fn.endswith(".dylib"):
                     fp = os.path.join(root_d, fn)
                     os.chmod(fp, 0o755)
         # Patch Info.plist with macOS TCC privacy usage descriptions BEFORE codesign
-        # (TCC attributes child IosScrcpy CoreMediaIO camera requests to parent MuScrcpy.app!)
+        # (TCC attributes child ios-scrcpy --usb-watch CoreMediaIO camera requests to parent MuScrcpy.app!)
         info_plist_path = os.path.join(app_bundle, "Contents", "Info.plist")
         if os.path.isfile(info_plist_path):
             with open(info_plist_path, "rb") as fh:
@@ -209,11 +278,14 @@ def main():
             )
             with open(info_plist_path, "wb") as fh:
                 plistlib.dump(plist_data, fh)
-        # Sign nested helper first, then outer app bundle cleanly
+        # Sign bundled_bin executables/dylibs cleanly, then outer app bundle
         if shutil.which("codesign"):
-            helper_app = os.path.join(app_bundle, "Contents", "Helpers", "IosScrcpy.app")
-            if os.path.isdir(helper_app):
-                _run(["codesign", "--force", "--deep", "--sign", "-", "--identifier", "com.muyang.iosscrcpy", helper_app])
+            for root_d, _dirs, files in os.walk(app_bundle):
+                if os.path.basename(root_d) == "bundled_bin":
+                    for fn in sorted(files):
+                        fp = os.path.join(root_d, fn)
+                        if os.path.isfile(fp):
+                            _run(["codesign", "--force", "--sign", "-", fp])
             _run(["codesign", "--force", "--deep", "--sign", "-", "--identifier", "com.muyang.muscrcpy", app_bundle])
         # Remove raw onedir folder alongside .app so dist/ stays tidy
         raw_dir = os.path.join(DIST_DIR, app_name)

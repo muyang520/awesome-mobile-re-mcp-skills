@@ -50,9 +50,9 @@ python3 mcp_servers/MuScrcpy/ios_scrcpy.py --all
 python3 mcp_servers/MuScrcpy/live_viewer.py --wifi --open
 ```
 
-### `ios_scrcpy.py`（Mac 原生 / Win+Linux SDL2+FFmpeg 原生）与 `mobile_scrcpy_gui.py` 操作说明
+### `ios_scrcpy.py`（三端统一原生 `ios-scrcpy`：macOS SDL2+VideoToolbox+CoreMediaIO / Win+Linux SDL2+FFmpeg）与 `mobile_scrcpy_gui.py` 操作说明
 - **鼠标与拖拽**：**单击** = `/tap`，**左键拖动** = `/swipe`，**滚轮 / 触控板双指滚动** = 自动滑屏，**右键** = `Home`，**拖入 `.ipa` / `.apk`** = 一键安装
 - **开窗即打字 & 双向剪贴板（`v1.3.0+`）**：直接输入英文、中文拼音/五笔、`Backspace`、`Enter`、`Tab`、`Esc`、方向键、`Ctrl/⌘+V` 粘贴电脑剪贴板到手机、`Ctrl/⌘+C` 自动回拉手机剪贴板到电脑
 - **自动横竖屏 & 无损录屏**：手机切换横屏时窗口与触摸坐标自动跟随旋转；按 `Mod+E` 一键无损流复制录制 `.mp4`（`-c:v copy`）
-- **窗口快捷键**（macOS 用 `⌘`，Windows/Linux 原生版用 `Alt`）：`Mod+H` Home、`Mod+L` 锁屏、`Mod+U` 亮屏唤醒、`Mod+S` 保存 PNG 截图到桌面、`Mod+E` 启停 MP4 录屏、`Mod+T` 置顶、`Mod+2/3/4` 切 `540p/720p/900p`、`Mod+R` 重连、`Mod+Q` 退出
-- **常用参数**：`ios_scrcpy.py --list`、`--device <别名|UDID|IP>`、`--all`、`--wifi --width 720 --always-on-top`、`--engine {auto,native,macapp}`、`--check --json`；Windows/Linux 原生构建与 GitHub Actions 预编译包见 [`ios_scrcpy_native/README.md`](./ios_scrcpy_native/README.md)
+- **窗口快捷键**（macOS 用 `⌘`，Windows/Linux 原生版用 `Alt`）：`Mod+H` Home、`Mod+L` 锁屏、`Mod+U` 亮屏唤醒、`Mod+S` 保存 PNG 截图到桌面、`Mod+E` 启停 MP4 录屏、`Mod+T` 置顶、`Mod+2/3/4/5` 切 `540p/720p/900p/原画4K`、`Mod+R` 重连、`Mod+Q` 退出
+- **常用参数**：`ios_scrcpy.py --list`、`--device <别名|UDID|IP>`、`--all`、`--wifi --width 3840 --always-on-top`、`--usb-watch`（macOS 未越狱 USB 仅观看）、`--check --json`；三端原生构建见 [`ios_scrcpy_native/README.md`](./ios_scrcpy_native/README.md)

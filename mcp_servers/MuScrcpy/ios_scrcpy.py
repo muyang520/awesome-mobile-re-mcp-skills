@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""One-command cross-platform launcher for 60 FPS `ios-scrcpy` + `ios-re-agent`.
+"""One-command cross-platform launcher for unified 60 FPS `ios-scrcpy` + `mu_ios_agent`.
 
 Pure Python 3 standard library.
-- macOS (`--engine auto` / `macapp`): builds & runs native `IosScrcpy.app` (AVSampleBufferDisplayLayer Wi-Fi/USB H.264 60 FPS + CoreMediaIO).
-- Windows & Linux (`--engine auto` / `native`, also optional on macOS): builds & runs native C11 + SDL2 + FFmpeg `ios-scrcpy` (`ios_scrcpy_native/`).
-- Automatically discovers USB `iproxy` OR saved Wi-Fi profile (`~/.ios_re_wifi.json`).
+- Unified native C11 + SDL2 engine across macOS, Windows, and Linux:
+  * macOS: Apple VideoToolbox GPU H.264 decode + CoreMediaIO unjailbroken `--usb-watch` (zero FFmpeg!)
+  * Windows & Linux: FFmpeg libavcodec H.264 decode + SDL2
+- Automatically discovers USB `usbmuxd` OR saved Wi-Fi profile (`~/.ios_re_fleet.json` / `~/.ios_re_wifi.json`).
 
 Usage:
   python3 mcp_servers/MuScrcpy/ios_scrcpy.py
   python3 mcp_servers/MuScrcpy/ios_scrcpy.py --wifi
-  python3 mcp_servers/MuScrcpy/ios_scrcpy.py --engine native --wifi
+  python3 mcp_servers/MuScrcpy/ios_scrcpy.py --usb-watch
   python3 mcp_servers/MuScrcpy/ios_scrcpy.py --check --json
 """
 import argparse
@@ -28,19 +29,6 @@ if SCRIPT_DIR not in sys.path:
 from drivers import IproxyManager, _NO_PROXY_OPENER, win_subprocess_kwargs  # noqa: E402
 import fleet  # noqa: E402
 import usbmux  # noqa: E402
-
-SCRCPY_DIR = os.path.join(SCRIPT_DIR, "ios_scrcpy")
-BUILD_SCRIPT = os.path.join(SCRCPY_DIR, "build.sh")
-SRC_M = os.path.join(SCRCPY_DIR, "IosScrcpy.m")
-SRC_PLIST = os.path.join(SCRCPY_DIR, "Info.plist")
-_DEFAULT_APP_DIR = os.path.join(SCRCPY_DIR, "build", "IosScrcpy.app")
-if getattr(sys, "frozen", False) and platform.system() == "Darwin":
-    # Inside standalone `Mobile RE Scrcpy.app/Contents/MacOS/...`, helper lives at `Contents/Helpers/IosScrcpy.app`
-    _helper_app = os.path.normpath(os.path.join(os.path.dirname(sys.executable), "..", "Helpers", "IosScrcpy.app"))
-    APP_DIR = _helper_app if os.path.isdir(_helper_app) else _DEFAULT_APP_DIR
-else:
-    APP_DIR = _DEFAULT_APP_DIR
-BIN_PATH = os.path.join(APP_DIR, "Contents", "MacOS", "IosScrcpy")
 
 NATIVE_DIR = os.path.join(SCRIPT_DIR, "ios_scrcpy_native")
 NATIVE_BUILD_DIR = os.path.join(NATIVE_DIR, "build")
@@ -70,7 +58,7 @@ def needs_native_build(force=False):
     src_dir = os.path.join(NATIVE_DIR, "src")
     if os.path.isdir(src_dir):
         for fn in os.listdir(src_dir):
-            if fn.endswith((".c", ".h")):
+            if fn.endswith((".c", ".h", ".m")):
                 watch.append(os.path.join(src_dir, fn))
     for p in watch:
         if os.path.isfile(p) and os.path.getmtime(p) > bin_mtime:
@@ -113,10 +101,10 @@ def ensure_native_built(force=False, quiet=False):
 
 
 def build_native_args(
-    agent_url,
+    agent_url=None,
     token=None,
-    width=720,
-    bitrate=4500000,
+    width=3840,
+    bitrate=16000000,
     fps=60,
     always_on_top=False,
     invert_scroll=False,
@@ -125,23 +113,33 @@ def build_native_args(
     pos_x=None,
     pos_y=None,
     sync_hub=None,
+    usb_watch=False,
+    device_name=None,
 ):
     args = [
-        "--agent-url", agent_url,
-        "--fps", str(int(fps)),
-        "--width", str(int(width)),
-        "--bitrate", str(int(bitrate)),
         "--max-height", str(int(max_height)),
     ]
-    if token:
-        args.extend(["--token", token])
+    if usb_watch:
+        args.append("--usb-watch")
+        if device_name:
+            args.extend(["--device-name", str(device_name)])
+    else:
+        if agent_url:
+            args.extend(["--agent-url", agent_url])
+        args.extend([
+            "--fps", str(int(fps)),
+            "--width", str(int(width)),
+            "--bitrate", str(int(bitrate)),
+        ])
+        if token:
+            args.extend(["--token", token])
     if title:
         args.extend(["--title", str(title)])
     if pos_x is not None:
         args.extend(["--pos-x", str(int(pos_x))])
     if pos_y is not None:
         args.extend(["--pos-y", str(int(pos_y))])
-    if sync_hub:
+    if sync_hub and not usb_watch:
         args.extend(["--sync-hub", str(sync_hub)])
     if always_on_top:
         args.append("--always-on-top")
@@ -222,41 +220,9 @@ def probe_agent_health(url, timeout=1.5, token=None):
     return None
 
 
-def needs_build(force=False):
-    if getattr(sys, "frozen", False) and os.path.isfile(BIN_PATH):
-        return False
-    if force or not os.path.isfile(BIN_PATH):
-        return True
-    bin_mtime = os.path.getmtime(BIN_PATH)
-    for src in (SRC_M, SRC_PLIST):
-        if os.path.isfile(src) and os.path.getmtime(src) > bin_mtime:
-            return True
-    return False
-
-
 def ensure_built(force=False, quiet=False):
-    if platform.system() != "Darwin":
-        raise RuntimeError(
-            "Native 60 FPS IosScrcpy.app requires macOS (CoreMediaIO/AVFoundation). "
-            "On non-macOS hosts, use `live_viewer.py`."
-        )
-    if not needs_build(force=force):
-        return BIN_PATH
-    if not os.path.isfile(BUILD_SCRIPT):
-        raise RuntimeError(f"Missing build script: {BUILD_SCRIPT}")
-    if not quiet:
-        print("Building native macOS IosScrcpy.app ...", flush=True)
-    proc = subprocess.run(
-        ["/bin/bash", BUILD_SCRIPT],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(f"Build failed (rc={proc.returncode}):\n{proc.stdout}\n{proc.stderr}")
-    if not quiet and proc.stdout.strip():
-        print(proc.stdout.strip(), flush=True)
-    return BIN_PATH
+    """Backward-compatible alias pointing to unified native `ios-scrcpy`."""
+    return ensure_native_built(force=force, quiet=quiet)
 
 
 def auto_detect_udid():
@@ -556,46 +522,29 @@ def launch_android_scrcpy(
 
 
 def run_self_test(agent_url, token=None):
-    ensure_built(force=False, quiet=True)
-    cmd = [BIN_PATH, "--self-test", "--agent-url", agent_url]
-    if token:
-        cmd.extend(["--token", token])
-    proc = subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        timeout=10,
-    )
-    if proc.returncode != 0:
-        return {"ok": False, "returncode": proc.returncode, "stdout": proc.stdout.strip(), "stderr": proc.stderr.strip()}
-    try:
-        data = json.loads(proc.stdout.strip())
-        data["app_path"] = APP_DIR
-        return data
-    except json.JSONDecodeError:
-        return {"ok": False, "error": "invalid self-test json", "stdout": proc.stdout.strip()}
+    return run_native_self_test(agent_url, token=token)
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Cross-platform native 60 FPS iOS mirror, touch & keyboard controller (macOS App / Win+Linux SDL2+FFmpeg)")
-    ap.add_argument("--engine", choices=("auto", "native", "macapp"), default="auto", help="Client engine: auto (macOS->IosScrcpy.app, Win/Linux->native SDL2+FFmpeg), native, or macapp")
+    ap = argparse.ArgumentParser(description="Cross-platform unified 60 FPS iOS mirror, touch & keyboard controller (ios-scrcpy)")
+    ap.add_argument("--engine", choices=("auto", "native"), default="auto", help="Unified native ios-scrcpy engine across macOS / Windows / Linux")
+    ap.add_argument("--usb-watch", action="store_true", help="macOS only: watch unjailbroken iPhone via native CoreMediaIO USB 60FPS (no .deb required)")
     ap.add_argument("--list", action="store_true", help="List all discovered iPhones (USB/Wi-Fi) and Androids (USB/Wi-Fi) and exit")
     ap.add_argument("--device", default=None, help="Target device by alias, UDID, Android serial, or Wi-Fi IP")
     ap.add_argument("--all", action="store_true", help="Launch grid-tiled mirror windows for all online iPhones & Androids")
     ap.add_argument("--udid", default=None, help="Target iOS device UDID (native usbmuxd, zero iproxy)")
-    ap.add_argument("--agent-port", type=int, default=8099, help="Device ios-re-agent port (default: 8099)")
-    ap.add_argument("--agent-url", default=None, help="Existing ios-re-agent URL (or usbmux://<udid>:8099 for native C client)")
+    ap.add_argument("--agent-port", type=int, default=8099, help="Device mu_ios_agent port (default: 8099)")
+    ap.add_argument("--agent-url", default=None, help="Existing mu_ios_agent URL (or usbmux://<udid>:8099)")
     ap.add_argument("--token", default=None, help="X-Auth-Token for Wi-Fi mode (or env IOS_RE_AGENT_TOKEN)")
     ap.add_argument("--wifi", action="store_true", help="Load Wi-Fi endpoint & token from ~/.ios_re_fleet.json / ~/.ios_re_wifi.json")
-    ap.add_argument("--device-name", default=None, help="Match specific iOS device name for macOS CoreMediaIO video")
+    ap.add_argument("--device-name", default=None, help="Match specific iOS device name for macOS --usb-watch")
     ap.add_argument("--title", default=None, help="Custom window title")
     ap.add_argument("--pos-x", type=int, default=None, help="Window X position in pixels")
     ap.add_argument("--pos-y", type=int, default=None, help="Window Y position in pixels")
     ap.add_argument("--sync-hub", default=None, help="Local SyncHubServer URL (http://127.0.0.1:PORT/event) for multi-device broadcast")
-    ap.add_argument("--mode", choices=("auto", "h264", "usb60", "agent"), default="auto", help="Video mode (default: auto -> Wi-Fi/USB H.264 60FPS)")
     ap.add_argument("--fps", type=int, default=60, choices=(15, 30, 60), help="H.264 target FPS (default: 60)")
-    ap.add_argument("--width", type=int, default=720, choices=(420, 540, 720, 900), help="H.264 stream width (default: 720)")
-    ap.add_argument("--bitrate", type=int, default=4500000, help="H.264 stream bitrate bps (default: 4500000)")
+    ap.add_argument("--width", type=int, default=3840, choices=(420, 540, 720, 900, 1080, 3840), help="H.264 stream width (default: 3840 native)")
+    ap.add_argument("--bitrate", type=int, default=16000000, help="H.264 stream bitrate bps (default: 16000000)")
     ap.add_argument("--max-height", type=int, default=820, help="Initial window max height in points (default: 820)")
     ap.add_argument("--always-on-top", action="store_true", help="Float mirror window above other apps")
     ap.add_argument("--invert-scroll", action="store_true", help="Invert mouse wheel / trackpad scroll direction")
@@ -623,8 +572,6 @@ def main():
             fm.cleanup()
         return
 
-    use_native = (args.engine == "native") or (args.engine == "auto" and platform.system() != "Darwin")
-
     if args.all:
         fm = fleet.FleetManager()
         try:
@@ -633,7 +580,7 @@ def main():
                 print("[ERROR] No online iOS or Android devices found.", file=sys.stderr)
                 sys.exit(1)
             positions = fleet.compute_tile_positions(len(online), win_w=380, win_h=min(int(args.max_height), 760))
-            built_bin = ensure_native_built(force=args.rebuild, quiet=args.json) if use_native else ensure_built(force=args.rebuild, quiet=args.json)
+            built_bin = ensure_native_built(force=args.rebuild, quiet=args.json)
             procs = []
             for dev, (px, py, _pw, _ph) in zip(online, positions):
                 title = dev.get("alias") or dev.get("name") or dev["id"]
@@ -644,21 +591,17 @@ def main():
                     url = dev.get("agent_url") or dev.get("wifi_url")
                     tok = "" if (url and url.startswith("http://127.0.0.1:")) else (dev.get("token") or None)
                     print(f"Tiling iOS {title} ({url}) @ ({px},{py})", flush=True)
-                    if use_native:
-                        nargs = build_native_args(url, token=tok, width=args.width, bitrate=args.bitrate, fps=args.fps, always_on_top=args.always_on_top, invert_scroll=args.invert_scroll, max_height=min(args.max_height, 760), title=title, pos_x=px, pos_y=py, sync_hub=args.sync_hub)
-                        procs.append(
-                            subprocess.Popen(
-                                [built_bin] + nargs,
-                                env=native_subprocess_env(built_bin),
-                                stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL,
-                                **win_subprocess_kwargs(hide_window=False),
-                            )
+                    nargs = build_native_args(url, token=tok, width=args.width, bitrate=args.bitrate, fps=args.fps, always_on_top=args.always_on_top, invert_scroll=args.invert_scroll, max_height=min(args.max_height, 760), title=title, pos_x=px, pos_y=py, sync_hub=args.sync_hub)
+                    procs.append(
+                        subprocess.Popen(
+                            [built_bin] + nargs,
+                            env=native_subprocess_env(built_bin),
+                            stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            **win_subprocess_kwargs(hide_window=False),
                         )
-                    else:
-                        aargs = build_app_args(url, mode=args.mode, always_on_top=args.always_on_top, invert_scroll=args.invert_scroll, max_height=min(args.max_height, 760), token=tok, width=args.width, bitrate=args.bitrate, title=title, pos_x=px, pos_y=py, sync_hub=args.sync_hub)
-                        procs.append(subprocess.Popen(["/usr/bin/open", "-n", APP_DIR, "--args"] + aargs))
+                    )
             print(f"Launched {len(procs)} tiled mirror window(s). Press Ctrl+C to clean up USB bridges.", flush=True)
             if not args.no_wait:
                 for p in procs:
@@ -674,8 +617,7 @@ def main():
     req_udid = args.udid
     req_title = args.title
 
-    # Resolve --device across fleet (iOS alias/UDID/IP OR Android alias/serial/IP)
-    if args.device and not req_url:
+    if args.device and not req_url and not args.usb_watch:
         fm = fleet.FleetManager()
         matched = fm.resolve_device(args.device)
         if not matched:
@@ -698,7 +640,7 @@ def main():
             fm.cleanup()
 
     try:
-        built_bin = ensure_native_built(force=args.rebuild, quiet=args.json) if use_native else ensure_built(force=args.rebuild, quiet=args.json)
+        built_bin = ensure_native_built(force=args.rebuild, quiet=args.json)
     except Exception as exc:
         if args.json:
             print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
@@ -708,9 +650,28 @@ def main():
 
     if args.build_only:
         if args.json:
-            print(json.dumps({"ok": True, "engine": "native" if use_native else "macapp", "binary_path": built_bin, "app_path": None if use_native else APP_DIR}))
+            print(json.dumps({"ok": True, "engine": "native", "binary_path": built_bin}))
         else:
             print(f"Ready: {built_bin}")
+        return
+
+    if args.usb_watch:
+        native_args = build_native_args(
+            usb_watch=True,
+            device_name=args.device_name,
+            always_on_top=args.always_on_top,
+            invert_scroll=args.invert_scroll,
+            max_height=args.max_height,
+            title=req_title,
+            pos_x=args.pos_x,
+            pos_y=args.pos_y,
+        )
+        cmd = [built_bin] + native_args
+        n_env = native_subprocess_env(built_bin)
+        if args.no_wait:
+            subprocess.Popen(cmd, env=n_env, **win_subprocess_kwargs(hide_window=False))
+        else:
+            subprocess.run(cmd, check=False, env=n_env, **win_subprocess_kwargs(hide_window=False))
         return
 
     if args.wifi and not req_url and not load_saved_wifi_profile():
@@ -723,7 +684,7 @@ def main():
 
     try:
         if args.check:
-            res = run_native_self_test(agent_url, token=resolved_token) if use_native else run_self_test(agent_url, token=resolved_token)
+            res = run_native_self_test(agent_url, token=resolved_token)
             res["agent_url"] = agent_url
             res["tunnel_note"] = note
             if health:
@@ -738,77 +699,34 @@ def main():
             print(json.dumps(res, ensure_ascii=False, indent=2))
             sys.exit(0 if res.get("ok") else 1)
 
-        if use_native:
-            print(f"Launching native ios-scrcpy: {built_bin}", flush=True)
-            print(f"Agent backend: {agent_url} ({note})", flush=True)
-            if health:
-                print(
-                    f"Connected ios-re-agent v{health.get('version')} "
-                    f"({health.get('transport', 'usb')} / {health.get('jb_scheme')} / {health.get('arch')} / iOS {health.get('ios_version')})",
-                    flush=True,
-                )
-            native_args = build_native_args(
-                agent_url=agent_url,
-                token=resolved_token,
-                width=args.width,
-                bitrate=args.bitrate,
-                fps=args.fps,
-                always_on_top=args.always_on_top,
-                invert_scroll=args.invert_scroll,
-                max_height=args.max_height,
-                title=req_title,
-                pos_x=args.pos_x,
-                pos_y=args.pos_y,
-                sync_hub=args.sync_hub,
-            )
-            cmd = [built_bin] + native_args
-            n_env = native_subprocess_env(built_bin)
-            if args.no_wait and iproxy_mgr is None:
-                subprocess.Popen(cmd, env=n_env, **win_subprocess_kwargs(hide_window=False))
-            else:
-                subprocess.run(cmd, check=False, env=n_env, **win_subprocess_kwargs(hide_window=False))
-            return
-
-        print(f"Launching {APP_DIR}", flush=True)
+        print(f"Launching native ios-scrcpy: {built_bin}", flush=True)
         print(f"Agent backend: {agent_url} ({note})", flush=True)
         if health:
             print(
-                f"Connected ios-re-agent v{health.get('version')} "
+                f"Connected mu_ios_agent v{health.get('version')} "
                 f"({health.get('transport', 'usb')} / {health.get('jb_scheme')} / {health.get('arch')} / iOS {health.get('ios_version')})",
                 flush=True,
             )
-        else:
-            print(
-                "[WARN] ios-re-agent is not responding yet; mirror window will still open.",
-                flush=True,
-            )
-
-        app_args = build_app_args(
+        native_args = build_native_args(
             agent_url=agent_url,
-            device_name=args.device_name,
-            mode=args.mode,
-            always_on_top=args.always_on_top,
-            invert_scroll=args.invert_scroll,
-            max_height=args.max_height,
             token=resolved_token,
             width=args.width,
             bitrate=args.bitrate,
+            fps=args.fps,
+            always_on_top=args.always_on_top,
+            invert_scroll=args.invert_scroll,
+            max_height=args.max_height,
             title=req_title,
             pos_x=args.pos_x,
             pos_y=args.pos_y,
             sync_hub=args.sync_hub,
         )
-
-        # Launch via macOS LaunchServices (`open`) so TCC attributes Camera permission cleanly to IosScrcpy.app.
-        cmd = ["/usr/bin/open", "-n"]
-        if not args.no_wait:
-            cmd.append("-W")
-        elif iproxy_mgr is not None:
-            print("[WARN] --no-wait cannot keep auto-iproxy alive after exit; keeping foreground wait.", flush=True)
-            cmd.append("-W")
-        cmd.extend([APP_DIR, "--args"])
-        cmd.extend(app_args)
-        subprocess.run(cmd, check=False)
+        cmd = [built_bin] + native_args
+        n_env = native_subprocess_env(built_bin)
+        if args.no_wait and iproxy_mgr is None:
+            subprocess.Popen(cmd, env=n_env, **win_subprocess_kwargs(hide_window=False))
+        else:
+            subprocess.run(cmd, check=False, env=n_env, **win_subprocess_kwargs(hide_window=False))
     except KeyboardInterrupt:
         print("\nInterrupted.", flush=True)
     finally:

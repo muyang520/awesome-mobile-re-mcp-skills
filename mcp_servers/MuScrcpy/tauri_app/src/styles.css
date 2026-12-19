@@ -1,0 +1,112 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  color-scheme: light dark;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+html, body, #root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  user-select: none;
+}
+
+.selectable-text {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.font-mono-code {
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", "Monaco", "Consolas", monospace;
+}
+
+/* Custom sleek macOS scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(140, 140, 150, 0.28);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(140, 140, 150, 0.48);
+}
+
+/* Markdown prose formatting inside AI Drawer */
+.ai-markdown {
+  user-select: text;
+  -webkit-user-select: text;
+  line-height: 1.65;
+  font-size: 13.5px;
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.ai-markdown p {
+  margin: 0.45rem 0;
+}
+
+.ai-markdown h1, .ai-markdown h2, .ai-markdown h3, .ai-markdown h4 {
+  font-weight: 600;
+  margin-top: 0.9rem;
+  margin-bottom: 0.4rem;
+  line-height: 1.35;
+}
+
+.ai-markdown h1 { font-size: 1.15rem; }
+.ai-markdown h2 { font-size: 1.05rem; }
+.ai-markdown h3 { font-size: 0.96rem; }
+
+.ai-markdown ul, .ai-markdown ol {
+  margin: 0.4rem 0;
+  padding-left: 1.25rem;
+}
+
+.ai-markdown ul { list-style-type: disc; }
+.ai-markdown ol { list-style-type: decimal; }
+
+.ai-markdown li {
+  margin: 0.2rem 0;
+}
+
+.ai-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.65rem 0;
+  font-size: 12.5px;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.ai-markdown th, .ai-markdown td {
+  border: 1px solid rgba(148, 163, 184, 0.26);
+  padding: 6px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.ai-markdown th {
+  background: rgba(148, 163, 184, 0.12);
+  font-weight: 600;
+}
+
+.ai-markdown blockquote {
+  border-left: 3px solid #3b82f6;
+  padding-left: 10px;
+  margin: 0.5rem 0;
+  opacity: 0.88;
+}

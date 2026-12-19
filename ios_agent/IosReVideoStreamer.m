@@ -44,6 +44,7 @@ typedef struct {
     int fd;
     BOOL rawAnnexB;
     _Atomic BOOL failed;
+    _Atomic BOOL needsReset;
     _Atomic int inFlight;
     _Atomic uint8_t rotCode;
     uint64_t startMicros;
@@ -74,7 +75,12 @@ static void vtOutputCallback(void *outputCallbackRefCon,
     atomic_fetch_sub(&ctx->inFlight, 1);
     if (atomic_load(&ctx->failed)) return;
     if ((infoFlags & kVTEncodeInfo_FrameDropped) != 0) return;
-    if (status != noErr || !sampleBuffer || !CMSampleBufferDataIsReady(sampleBuffer)) return;
+    if (status != noErr) {
+        // Screen lock / display sleep invalidates AppleAVE hardware session (-12903); signal clean rebuild.
+        atomic_store(&ctx->needsReset, YES);
+        return;
+    }
+    if (!sampleBuffer || !CMSampleBufferDataIsReady(sampleBuffer)) return;
 
     @autoreleasepool {
         BOOL isKeyframe = NO;
@@ -261,6 +267,42 @@ static void vtOutputCallback(void *outputCallbackRefCon,
     return (cg != NULL);
 }
 
+- (VTCompressionSessionRef)_createVTCompressionSessionWidth:(int)encW
+                                                     height:(int)encH
+                                                        fps:(NSInteger)targetFPS
+                                                    bitrate:(NSInteger)targetBitrate
+                                                        ctx:(H264StreamContext *)ctx {
+    VTCompressionSessionRef vtSession = NULL;
+    OSStatus vtStatus = VTCompressionSessionCreate(
+        kCFAllocatorDefault,
+        encW,
+        encH,
+        kCMVideoCodecType_H264,
+        NULL,
+        NULL,
+        NULL,
+        vtOutputCallback,
+        ctx,
+        &vtSession);
+    if (vtStatus != noErr || !vtSession) {
+        return NULL;
+    }
+    VTSessionSetProperty(vtSession, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue);
+    if (VTSessionSetProperty(vtSession, kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_Main_AutoLevel) != noErr) {
+        VTSessionSetProperty(vtSession, kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_Baseline_AutoLevel);
+    }
+    VTSessionSetProperty(vtSession, kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse);
+    VTSessionSetProperty(vtSession, kVTCompressionPropertyKey_MaxFrameDelayCount, (__bridge CFTypeRef)@(1));
+    VTSessionSetProperty(vtSession, kVTCompressionPropertyKey_ExpectedFrameRate, (__bridge CFTypeRef)@(targetFPS));
+    VTSessionSetProperty(vtSession, kVTCompressionPropertyKey_MaxKeyFrameInterval, (__bridge CFTypeRef)@(targetFPS * 2));
+    VTSessionSetProperty(vtSession, kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, (__bridge CFTypeRef)@(2.0));
+    VTSessionSetProperty(vtSession, kVTCompressionPropertyKey_AverageBitRate, (__bridge CFTypeRef)@(targetBitrate));
+    NSArray *rateLimits = @[@((NSInteger)((targetBitrate / 8) * 1.35)), @(1.0)];
+    VTSessionSetProperty(vtSession, kVTCompressionPropertyKey_DataRateLimits, (__bridge CFTypeRef)rateLimits);
+    VTCompressionSessionPrepareToEncodeFrames(vtSession);
+    return vtSession;
+}
+
 - (void)streamH264ToFd:(int)fd
                    fps:(NSInteger)fps
               maxWidth:(NSInteger)maxWidth
@@ -314,7 +356,9 @@ static void vtOutputCallback(void *outputCallbackRefCon,
             if (!rendered) {
                 rendered = _renderDisplay(0, NULL, nativeSurface, 0, 0);
             }
-            if (rendered && [self _surfaceLooksNonBlack:nativeSurface]) {
+            if (rendered) {
+                // Trust CARenderServerRenderDisplay whenever it returns YES — a black frame simply means
+                // the iPhone is currently locked/dimmed; NEVER permanently downgrade to 15 FPS CPU fallback!
                 useRenderServer = YES;
                 CVPixelBufferCreateWithIOSurface(kCFAllocatorDefault, nativeSurface, NULL, &nativePB);
                 if (nativePB && VTPixelTransferSessionCreate(kCFAllocatorDefault, &transferSession) == noErr && transferSession) {
@@ -371,24 +415,18 @@ static void vtOutputCallback(void *outputCallbackRefCon,
     ctx.fd = fd;
     ctx.rawAnnexB = rawAnnexB;
     atomic_init(&ctx.failed, NO);
+    atomic_init(&ctx.needsReset, NO);
     atomic_init(&ctx.inFlight, 0);
     atomic_init(&ctx.rotCode, [[IosReTouchEngine sharedEngine] cachedRotationCode]);
     ctx.startMicros = monotonicMicros();
 
-    VTCompressionSessionRef vtSession = NULL;
-    OSStatus vtStatus = VTCompressionSessionCreate(
-        kCFAllocatorDefault,
-        encW,
-        encH,
-        kCMVideoCodecType_H264,
-        NULL,
-        NULL,
-        NULL,
-        vtOutputCallback,
-        &ctx,
-        &vtSession);
+    VTCompressionSessionRef vtSession = [self _createVTCompressionSessionWidth:encW
+                                                                        height:encH
+                                                                           fps:targetFPS
+                                                                       bitrate:targetBitrate
+                                                                           ctx:&ctx];
 
-    if (vtStatus != noErr || !vtSession) {
+    if (!vtSession) {
         if (transferSession) { VTPixelTransferSessionInvalidate(transferSession); CFRelease(transferSession); }
         if (nativePB) CFRelease(nativePB);
         if (nativeSurface) CFRelease(nativeSurface);
@@ -396,27 +434,11 @@ static void vtOutputCallback(void *outputCallbackRefCon,
             if (encPool[i]) CFRelease(encPool[i]);
         }
         atomic_fetch_sub(&gActiveStreams, 1);
-        NSString *errResp = [NSString stringWithFormat:
-            @"HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"ok\":false,\"error\":\"VTCompressionSessionCreate failed: %d\"}",
-            (int)vtStatus];
+        NSString *errResp = @"HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"ok\":false,\"error\":\"VTCompressionSessionCreate failed\"}";
         NSData *ed = [errResp dataUsingEncoding:NSUTF8StringEncoding];
         sendAllBytes(fd, ed.bytes, ed.length);
         return;
     }
-
-    VTSessionSetProperty(vtSession, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue);
-    if (VTSessionSetProperty(vtSession, kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_Main_AutoLevel) != noErr) {
-        VTSessionSetProperty(vtSession, kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_Baseline_AutoLevel);
-    }
-    VTSessionSetProperty(vtSession, kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse);
-    VTSessionSetProperty(vtSession, kVTCompressionPropertyKey_MaxFrameDelayCount, (__bridge CFTypeRef)@(1));
-    VTSessionSetProperty(vtSession, kVTCompressionPropertyKey_ExpectedFrameRate, (__bridge CFTypeRef)@(targetFPS));
-    VTSessionSetProperty(vtSession, kVTCompressionPropertyKey_MaxKeyFrameInterval, (__bridge CFTypeRef)@(targetFPS * 2));
-    VTSessionSetProperty(vtSession, kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, (__bridge CFTypeRef)@(2.0));
-    VTSessionSetProperty(vtSession, kVTCompressionPropertyKey_AverageBitRate, (__bridge CFTypeRef)@(targetBitrate));
-    NSArray *rateLimits = @[@((NSInteger)((targetBitrate / 8) * 1.35)), @(1.0)];
-    VTSessionSetProperty(vtSession, kVTCompressionPropertyKey_DataRateLimits, (__bridge CFTypeRef)rateLimits);
-    VTCompressionSessionPrepareToEncodeFrames(vtSession);
 
     // Send HTTP 200 streaming response headers
     NSString *httpHdr = [NSString stringWithFormat:
@@ -455,18 +477,52 @@ static void vtOutputCallback(void *outputCallbackRefCon,
 
     uint64_t intervalUs = (uint64_t)(1000000ULL / (uint64_t)targetFPS);
     uint64_t nextDeadline = monotonicMicros();
+    uint64_t lastFrameUs = nextDeadline;
+    uint64_t stallStartUs = 0;
     int64_t frameIndex = 0;
+    BOOL forceKeyNext = YES;
+    BOOL wasBlackScreen = NO;
 
     while (!atomic_load(&ctx.failed)) {
         @autoreleasepool {
-            // Backpressure guard: if Wi-Fi momentarily stalls, drop capture instead of queuing latency.
+            uint64_t t0 = monotonicMicros();
+            // Detect wake from screen lock / sleep (>1.2s gap) or invalidated AppleAVE hardware session
+            if ((t0 > lastFrameUs && (t0 - lastFrameUs) > 1200000ULL) || atomic_load(&ctx.needsReset)) {
+                atomic_store(&ctx.needsReset, NO);
+                VTCompressionSessionInvalidate(vtSession);
+                CFRelease(vtSession);
+                atomic_store(&ctx.inFlight, 0);
+                vtSession = [self _createVTCompressionSessionWidth:encW
+                                                            height:encH
+                                                               fps:targetFPS
+                                                           bitrate:targetBitrate
+                                                               ctx:&ctx];
+                if (!vtSession) {
+                    atomic_store(&ctx.failed, YES);
+                    break;
+                }
+                ctx.startMicros = t0;
+                nextDeadline = t0;
+                lastFrameUs = t0;
+                stallStartUs = 0;
+                forceKeyNext = YES;
+            }
+
+            // Backpressure guard: if Wi-Fi stalls or a locked AVE drops a callback, recover cleanly after 1.2s
             if (atomic_load(&ctx.inFlight) >= (poolCount > 1 ? 2 : 1)) {
+                if (stallStartUs == 0) {
+                    stallStartUs = t0;
+                } else if (t0 - stallStartUs > 1200000ULL) {
+                    atomic_store(&ctx.needsReset, YES);
+                    stallStartUs = 0;
+                    continue;
+                }
                 usleep(2500);
                 nextDeadline = monotonicMicros();
                 continue;
             }
+            stallStartUs = 0;
 
-            uint64_t t0 = monotonicMicros();
             if ((frameIndex % 24) == 0) {
                 [[IosReTouchEngine sharedEngine] refreshOrientationAsync];
                 atomic_store(&ctx.rotCode, [[IosReTouchEngine sharedEngine] cachedRotationCode]);
@@ -476,6 +532,17 @@ static void vtOutputCallback(void *outputCallbackRefCon,
             if (useRenderServer && _renderDisplay && nativeSurface) {
                 captured = _renderDisplay(0, CFSTR("LCD"), nativeSurface, 0, 0);
                 if (!captured) captured = _renderDisplay(0, NULL, nativeSurface, 0, 0);
+                // Sample screen lit/black state every 20 frames: when transitioning black(locked) -> lit(unlocked),
+                // rebuild hardware VTCompressionSession so AVE exits low-power throttle immediately!
+                if (captured && (frameIndex % 20) == 0) {
+                    BOOL lit = [self _surfaceLooksNonBlack:nativeSurface];
+                    if (wasBlackScreen && lit) {
+                        wasBlackScreen = NO;
+                        atomic_store(&ctx.needsReset, YES);
+                        continue;
+                    }
+                    wasBlackScreen = !lit;
+                }
                 if (captured && transferSession && nativePB) {
                     captured = (VTPixelTransferSessionTransferImage(transferSession, nativePB, curPB) == noErr);
                 }
@@ -484,11 +551,13 @@ static void vtOutputCallback(void *outputCallbackRefCon,
             }
 
             if (captured) {
+                lastFrameUs = t0;
                 CMTime pts = CMTimeMake((int64_t)(t0 - ctx.startMicros), 1000000);
                 CMTime dur = CMTimeMake((int64_t)intervalUs, 1000000);
-                NSDictionary *frameProps = (frameIndex == 0)
+                NSDictionary *frameProps = forceKeyNext
                     ? @{(id)kVTEncodeFrameOptionKey_ForceKeyFrame: @YES}
                     : nil;
+                forceKeyNext = NO;
                 atomic_fetch_add(&ctx.inFlight, 1);
                 OSStatus encSt = VTCompressionSessionEncodeFrame(
                     vtSession,
@@ -500,6 +569,7 @@ static void vtOutputCallback(void *outputCallbackRefCon,
                     NULL);
                 if (encSt != noErr) {
                     atomic_fetch_sub(&ctx.inFlight, 1);
+                    atomic_store(&ctx.needsReset, YES);
                 } else if (poolCount == 1) {
                     // Single-buffer fallback: wait before overwriting nativePB.
                     VTCompressionSessionCompleteFrames(vtSession, pts);

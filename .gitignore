@@ -13,3 +13,10 @@ mcp_servers/MuScrcpy/build/
 mcp_servers/MuScrcpy/dist/
 mcp_servers/MuScrcpy/ios_scrcpy/build/
 mcp_servers/MuScrcpy/ios_scrcpy_native/build/
+mcp_servers/MuScrcpy/muproxy_core/build/
+mcp_servers/MuScrcpy/android_test_app/build/
+mcp_servers/MuScrcpy/tauri_app/dist/
+mcp_servers/MuScrcpy/tauri_app/src-tauri/target/
+mcp_servers/MuScrcpy/tauri_app/src-tauri/gen/
+mcp_servers/MuScrcpy/tauri_app/src-tauri/resources/
+

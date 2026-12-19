@@ -344,7 +344,7 @@
       "source": "local",
       "package": "ios-re-mcp",
       "version": "1.0.0",
-      "repository": "https://github.com/muyang520/awesome-mobile-re-mcp-skills",
+      "repository": "https://github.com/muyang520/MuReverse-Mobile-AI-Agent",
       "transport": "stdio",
       "command": "python3",
       "args": [

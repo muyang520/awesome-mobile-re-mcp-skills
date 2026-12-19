@@ -1,33 +1,43 @@
-# Awesome Mobile Reverse Engineering MCP & Agent Skills
+# MuReverse-Mobile-AI-Agent · AI-Native Mobile Reverse Engineering Workbench
 
 <p align="center">
-  <strong>50+ Periodically HTTP-Audited MCP Repository Links, Field Pitfall Matrix, 9 Production-Grade Agent Skills & Zero-Dependency Triage/Evidence CLIs for Commercial Android & iOS Reverse Engineering</strong>
+  <strong>Rust + Tauri v2 AI Reverse Engineering Agent Workbench (`MuScrcpy v2.0`), 60FPS iOS/Android Multi-Device Mirroring, Go `MuProxy` MITM Interceptor, SQLite Persistence, 9 Production-Grade Agent Skills & 50+ HTTP-Audited MCP Matrix</strong>
 </p>
 
 <p align="center">
   <a href="./README_EN.md">English</a> ·
   <a href="./README.md">简体中文</a> ·
+  <a href="./mcp_servers/MuScrcpy/">MuScrcpy & MuProxy Source</a> ·
+  <a href="./ios_agent/">iOS On-Device Agent</a> ·
   <a href="./skills/">9 Original RE Skills</a> ·
   <a href="./configs/">MCP Config Profiles</a> ·
   <a href="./install.py">One-Click Installer & Doctor</a> ·
-  <a href="./CHANGELOG.md">Changelog</a> ·
-  <a href="./docs/auto-re-implementation-summary.md">v2.0-v2.2 Change Record (Chinese)</a> ·
-  <a href="./CONTRIBUTING.md">Contributing</a>
+  <a href="./CHANGELOG.md">Changelog</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/muyang520/awesome-mobile-re-mcp-skills/actions/workflows/validate.yml"><img src="https://github.com/muyang520/awesome-mobile-re-mcp-skills/actions/workflows/validate.yml/badge.svg" alt="Validate Skills & Configs" /></a>
-  <img src="https://img.shields.io/badge/Version-v2.3.0-2563EB?style=flat-square" alt="v2.3.0" />
-  <img src="https://img.shields.io/badge/MCP%20Repos-50%2B%20HTTP%20Audited-0F172A?style=flat-square" alt="50+ MCP repos with periodic HTTP audits" />
-  <img src="https://img.shields.io/badge/Agent%20Skills-9%20Domain%20SOPs%20%2B%20CLIs-10B981?style=flat-square" alt="9 Skills + CLIs" />
-  <a href="https://github.com/muyang520/awesome-mobile-re-mcp-skills/stargazers"><img src="https://img.shields.io/github/stars/muyang520/awesome-mobile-re-mcp-skills?style=flat-square&color=F59E0B" alt="GitHub Stars" /></a>
+  <a href="https://github.com/muyang520/MuReverse-Mobile-AI-Agent/actions/workflows/validate.yml"><img src="https://github.com/muyang520/MuReverse-Mobile-AI-Agent/actions/workflows/validate.yml/badge.svg" alt="Validate Skills & Configs" /></a>
+  <img src="https://img.shields.io/badge/Core-Rust%20%2B%20Tauri%20v2%20%2B%20Go%20%2B%20C%2FSDL2-2563EB?style=flat-square" alt="Rust + Tauri v2 + Go + C/SDL2" />
+  <img src="https://img.shields.io/badge/AI%20Agent-Claude%20%7C%20Codex%20%7C%20Gemini%20%7C%20MuAgent-7C3AED?style=flat-square" alt="Multi-Engine AI Agent" />
+  <img src="https://img.shields.io/badge/Agent%20Skills-9%20Domain%20SOPs%20%2B%2015%20MCP%20Tools-10B981?style=flat-square" alt="9 Skills + 15 MCP Tools" />
+  <a href="https://github.com/muyang520/MuReverse-Mobile-AI-Agent/stargazers"><img src="https://img.shields.io/github/stars/muyang520/MuReverse-Mobile-AI-Agent?style=flat-square&color=F59E0B" alt="GitHub Stars" /></a>
   <a href="./CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-Welcome-brightgreen?style=flat-square" alt="PRs Welcome" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" /></a>
 </p>
 
 <p align="center">
-  <img src="./assets/architecture.jpg" width="880" alt="Awesome Mobile RE & AI Skills v2.3 Architecture" />
+  <img src="./assets/architecture.jpg" width="880" alt="MuReverse Mobile AI Agent Architecture" />
 </p>
+
+---
+
+## Core Workbench: MuScrcpy v2.0 AI Mobile RE Agent (`./mcp_servers/MuScrcpy/tauri_app/`)
+
+**MuReverse-Mobile-AI-Agent** unifies real-device 60FPS screen control, full-protocol MITM packet interception, codec/hash analysis, and multi-engine AI Agent reasoning into a single native `Rust + Tauri v2` desktop workbench:
+
+- **60FPS Native iOS & Android Fleet Control (`C/SDL2` + `mu_ios_agent` + `ADB`)**: Sub-20ms 4K/60FPS hardware-accelerated mirroring for jailbroken iOS (Rootful/Rootless/Roothide over Wi-Fi & USB), non-jailbroken iOS USB viewing, and multi-Android devices, with direct keyboard typing, 3D-Touch long-press gestures, master-slave group sync, APK/IPA installer, and 1-click Frida `.ipa` decryption.
+- **Self-Developed Go MITM Engine (`MuProxy`)**: Same-port protocol multiplexing across **HTTP, HTTPS, HTTP/2, WebSocket RFC6455 frame dissection, SOCKS5, and HTTP/3 QUIC downgrade**, paired with a **9-in-1 ProxyPin-grade Configuration Center** (domain whitelist/blacklist, SSL passthrough, request blocking, regex header/body rewrite, Map Local file/JSON, Map Remote, live interactive breakpoints, Hosts mapping, weak-network throttling/packet-loss simulation, upstream proxy chaining, 1-click Android 7–15 system CA injection, `.har` export, and zero-residue purge).
+- **Multi-Engine AI RE Agent & Provider Hub**: Directly reads native `Claude Code`, `OpenAI Codex`, and `Gemini CLI` configurations while embedding **`MuAgent`** (a pure-Rust streaming ReAct agent requiring zero external CLI) and a built-in multi-provider relay switcher, persistent conversation history (`--resume`), side-by-side Codec Toolbox + AI split dock, embedded 15-tool Streamable HTTP MCP server (`127.0.0.1:18099/mcp`), and full SQLite WAL persistence (`~/.muscrcpy/muscrcpy.db`).
 
 ---
 
@@ -91,8 +101,8 @@ Every bundled Python tool uses **100% Python 3 standard library** (runs on Windo
 ## 2. Safe Installer, Multi-Client Config Generator & Toolchain Doctor (`install.py`)
 
 ```bash
-git clone https://github.com/muyang520/awesome-mobile-re-mcp-skills.git
-cd awesome-mobile-re-mcp-skills
+git clone https://github.com/muyang520/MuReverse-Mobile-AI-Agent.git
+cd MuReverse-Mobile-AI-Agent
 
 # Strict version, exit-code, Frida device parity & JSON-RPC 2.0 MCP stdio handshake check
 python install.py --doctor --profile android-re --strict --smoke-mcp
@@ -262,8 +272,8 @@ Maintained by **Muyang ([@muyang520](https://github.com/muyang520))**:
 </p>
 
 <p align="center">
-  <a href="https://star-history.com/#muyang520/awesome-mobile-re-mcp-skills&Date">
-    <img src="https://api.star-history.com/svg?repos=muyang520/awesome-mobile-re-mcp-skills&type=Date" width="680" alt="Star History Chart" />
+  <a href="https://star-history.com/#muyang520/MuReverse-Mobile-AI-Agent&Date">
+    <img src="https://api.star-history.com/svg?repos=muyang520/MuReverse-Mobile-AI-Agent&type=Date" width="680" alt="Star History Chart" />
   </a>
 </p>
 

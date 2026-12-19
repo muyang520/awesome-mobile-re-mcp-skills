@@ -21,9 +21,13 @@ import zipfile
 FRIDA_DUMP_JS = r"""
 'use strict';
 
-var fopenPtr = Module.findExportByName(null, 'fopen') || Module.getGlobalExportByName('fopen');
-var freadPtr = Module.findExportByName(null, 'fread') || Module.getGlobalExportByName('fread');
-var fclosePtr = Module.findExportByName(null, 'fclose') || Module.getGlobalExportByName('fclose');
+var _findGlobalExport = (typeof Module.findGlobalExportByName === 'function')
+  ? function (name) { return Module.findGlobalExportByName(name); }
+  : function (name) { return Module.findExportByName(null, name); };
+
+var fopenPtr = _findGlobalExport('fopen');
+var freadPtr = _findGlobalExport('fread');
+var fclosePtr = _findGlobalExport('fclose');
 
 var cFopen = new NativeFunction(fopenPtr, 'pointer', ['pointer', 'pointer']);
 var cFread = new NativeFunction(freadPtr, 'ulong', ['pointer', 'ulong', 'ulong', 'pointer']);
@@ -281,7 +285,11 @@ def dump_app(args):
     elif args.udid:
         device = frida.get_device(args.udid, timeout=8)
     else:
-        device = frida.get_usb_device(timeout=8)
+        import re as _re
+        _ios_udid_re = _re.compile(r"^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{8}-[0-9a-fA-F]{16})$")
+        mgr = frida.get_device_manager()
+        ios_usb = [d for d in mgr.enumerate_devices() if d.type == "usb" and _ios_udid_re.match(d.id or "")]
+        device = ios_usb[0] if ios_usb else frida.get_usb_device(timeout=8)
     pid = None
     spawned = False
 

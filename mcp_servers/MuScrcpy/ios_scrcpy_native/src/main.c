@@ -7,7 +7,6 @@
 
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
-#include <libavcodec/avcodec.h>
 
 #include <math.h>
 #include <stdbool.h>
@@ -111,6 +110,286 @@ static void draw_circle_outline(SDL_Renderer *ren, int cx, int cy, int r) {
         pts[i].y = cy + (int)llround(sin(ang) * r);
     }
     SDL_RenderDrawLines(ren, pts, segs + 1);
+}
+
+// ---------------------------------------------------------------------------
+// Top Quick-Action Toolbar (zero extra font deps, crisp Retina vector icons)
+// ---------------------------------------------------------------------------
+#define TOP_BAR_HEIGHT 34
+
+typedef enum ToolbarAction {
+    TB_NONE = 0,
+    TB_BACK,
+    TB_HOME,
+    TB_RECENTS,
+    TB_VOL_UP,
+    TB_VOL_DOWN,
+    TB_SHOT,
+    TB_REC,
+    TB_LOCK,
+    TB_TOP,
+    TB_RECONNECT
+} ToolbarAction;
+
+typedef struct ToolbarBtn {
+    ToolbarAction action;
+    const char *tooltip;
+} ToolbarBtn;
+
+#ifdef __APPLE__
+#define MOD_SYM "⌘"
+#else
+#define MOD_SYM "Alt+"
+#endif
+
+static const ToolbarBtn kFullToolbarBtns[] = {
+    {TB_BACK,      "返回上一页 (" MOD_SYM "B)"},
+    {TB_HOME,      "回到桌面 (" MOD_SYM "H · 右键)"},
+    {TB_RECENTS,   "多任务后台 (" MOD_SYM "M)"},
+    {TB_VOL_UP,    "音量 + (" MOD_SYM "=)"},
+    {TB_VOL_DOWN,  "音量 - (" MOD_SYM "-)"},
+    {TB_SHOT,      "高清截图存桌面 (" MOD_SYM "S)"},
+    {TB_REC,       "开始/停止 MP4 录屏 (" MOD_SYM "E)"},
+    {TB_LOCK,      "锁屏 (" MOD_SYM "L · Shift+点亮屏 " MOD_SYM "U)"},
+    {TB_TOP,       "窗口置顶 (" MOD_SYM "T)"},
+    {TB_RECONNECT, "重连视频流 (" MOD_SYM "R · " MOD_SYM "/ 隐藏顶栏)"},
+};
+
+static const ToolbarBtn kWatchToolbarBtns[] = {
+    {TB_TOP,       "窗口置顶 (" MOD_SYM "T)"},
+    {TB_RECONNECT, "重新连接 USB 画面 (" MOD_SYM "R · " MOD_SYM "/ 隐藏顶栏)"},
+};
+
+static void draw_thick_line(SDL_Renderer *ren, int x1, int y1, int x2, int y2, int t) {
+    if (t <= 1) {
+        SDL_RenderDrawLine(ren, x1, y1, x2, y2);
+        return;
+    }
+    int half = t / 2;
+    for (int dx = -half; dx <= half; dx++) {
+        for (int dy = -half; dy <= half; dy++) {
+            if (dx * dx + dy * dy <= half * half + 1) {
+                SDL_RenderDrawLine(ren, x1 + dx, y1 + dy, x2 + dx, y2 + dy);
+            }
+        }
+    }
+}
+
+static void draw_filled_circle(SDL_Renderer *ren, int cx, int cy, int r) {
+    for (int dy = -r; dy <= r; dy++) {
+        int dx = (int)floor(sqrt((double)(r * r - dy * dy)));
+        SDL_RenderDrawLine(ren, cx - dx, cy + dy, cx + dx, cy + dy);
+    }
+}
+
+static void draw_rect_outline(SDL_Renderer *ren, int x, int y, int w, int h, int t) {
+    draw_thick_line(ren, x, y, x + w, y, t);
+    draw_thick_line(ren, x + w, y, x + w, y + h, t);
+    draw_thick_line(ren, x + w, y + h, x, y + h, t);
+    draw_thick_line(ren, x, y + h, x, y, t);
+}
+
+static int toolbar_hit_test(int mx, int my, int ww, bool usb_watch, bool show_bar,
+                            const ToolbarBtn **out_btn) {
+    if (!show_bar || my < 0 || my >= TOP_BAR_HEIGHT) {
+        if (out_btn) *out_btn = NULL;
+        return -1;
+    }
+    const ToolbarBtn *btns = usb_watch ? kWatchToolbarBtns : kFullToolbarBtns;
+    int count = usb_watch ? (int)(sizeof(kWatchToolbarBtns) / sizeof(kWatchToolbarBtns[0]))
+                          : (int)(sizeof(kFullToolbarBtns) / sizeof(kFullToolbarBtns[0]));
+    int pad = 6;
+    int usable_w = ww - pad * 2;
+    if (usable_w < count * 20) usable_w = count * 20;
+    int btn_w = usable_w / count;
+    if (btn_w > 38) btn_w = 38;
+    int total_w = btn_w * count;
+    int start_x = (ww - total_w) / 2;
+    if (mx < start_x || mx >= start_x + total_w) {
+        if (out_btn) *out_btn = NULL;
+        return -1;
+    }
+    int idx = (mx - start_x) / btn_w;
+    if (idx < 0 || idx >= count) {
+        if (out_btn) *out_btn = NULL;
+        return -1;
+    }
+    if (out_btn) *out_btn = &btns[idx];
+    return idx;
+}
+
+static void draw_toolbar_icon(SDL_Renderer *ren, ToolbarAction act, int cx, int cy, double s) {
+    int t = (s >= 1.5) ? 2 : 1;
+    int u = (int)llround(6.0 * s);
+    switch (act) {
+        case TB_BACK: {
+            // Left arrow: <─
+            draw_thick_line(ren, cx - u, cy, cx + u, cy, t);
+            draw_thick_line(ren, cx - u, cy, cx - u / 4, cy - u * 4 / 5, t);
+            draw_thick_line(ren, cx - u, cy, cx - u / 4, cy + u * 4 / 5, t);
+            break;
+        }
+        case TB_HOME: {
+            // House outline
+            int r = u;
+            draw_thick_line(ren, cx, cy - r, cx - r, cy - r / 6, t);
+            draw_thick_line(ren, cx, cy - r, cx + r, cy - r / 6, t);
+            int bw = r * 13 / 10;
+            int bx = cx - bw / 2;
+            int by = cy - r / 8;
+            int bh = r * 10 / 9;
+            draw_thick_line(ren, bx, by, bx, by + bh, t);
+            draw_thick_line(ren, bx + bw, by, bx + bw, by + bh, t);
+            draw_thick_line(ren, bx, by + bh, bx + bw, by + bh, t);
+            break;
+        }
+        case TB_RECENTS: {
+            // Two overlapping cards
+            int w = u * 11 / 10;
+            int h = u * 13 / 10;
+            draw_rect_outline(ren, cx - u + (int)llround(1 * s), cy - h / 2 - (int)llround(1 * s), w, h, t);
+            draw_rect_outline(ren, cx - u / 3, cy - h / 2 + (int)llround(2 * s), w, h, t);
+            break;
+        }
+        case TB_VOL_UP:
+        case TB_VOL_DOWN: {
+            // Speaker + (+/-)
+            int sx0 = cx - u;
+            SDL_Rect body = {sx0, cy - u / 2, u / 2 + 1, u};
+            SDL_RenderFillRect(ren, &body);
+            draw_thick_line(ren, sx0 + u / 2, cy - u / 2, sx0 + u, cy - u, t);
+            draw_thick_line(ren, sx0 + u / 2, cy + u / 2, sx0 + u, cy + u, t);
+            draw_thick_line(ren, sx0 + u, cy - u, sx0 + u, cy + u, t);
+            int px = cx + u / 2 + (int)llround(1 * s);
+            int arm = u / 2;
+            draw_thick_line(ren, px - arm, cy, px + arm, cy, t);
+            if (act == TB_VOL_UP) {
+                draw_thick_line(ren, px, cy - arm, px, cy + arm, t);
+            }
+            break;
+        }
+        case TB_SHOT: {
+            // Camera icon
+            int w = u * 2;
+            int h = u * 13 / 10;
+            draw_rect_outline(ren, cx - w / 2, cy - h / 2 + (int)llround(1 * s), w, h, t);
+            draw_thick_line(ren, cx - u / 2, cy - h / 2 + (int)llround(1 * s), cx - u / 3, cy - h / 2 - (int)llround(2 * s), t);
+            draw_thick_line(ren, cx - u / 3, cy - h / 2 - (int)llround(2 * s), cx + u / 3, cy - h / 2 - (int)llround(2 * s), t);
+            draw_thick_line(ren, cx + u / 3, cy - h / 2 - (int)llround(2 * s), cx + u / 2, cy - h / 2 + (int)llround(1 * s), t);
+            draw_circle_outline(ren, cx, cy + (int)llround(1 * s), u / 2);
+            break;
+        }
+        case TB_REC: {
+            // Record circle + dot
+            draw_circle_outline(ren, cx, cy, u);
+            draw_filled_circle(ren, cx, cy, u / 2);
+            break;
+        }
+        case TB_LOCK: {
+            // Padlock
+            int bw = u * 15 / 10;
+            int bh = u * 11 / 10;
+            int bx = cx - bw / 2;
+            int by = cy - (int)llround(1 * s);
+            draw_rect_outline(ren, bx, by, bw, bh, t);
+            int sw = u * 9 / 10;
+            int sh = u * 8 / 10;
+            draw_thick_line(ren, cx - sw / 2, by, cx - sw / 2, by - sh, t);
+            draw_thick_line(ren, cx + sw / 2, by, cx + sw / 2, by - sh, t);
+            draw_thick_line(ren, cx - sw / 2, by - sh, cx + sw / 2, by - sh, t);
+            break;
+        }
+        case TB_TOP: {
+            // Pin / always-on-top bar + up arrow
+            draw_thick_line(ren, cx - u, cy - u, cx + u, cy - u, t);
+            draw_thick_line(ren, cx, cy - u / 2, cx, cy + u, t);
+            draw_thick_line(ren, cx, cy - u / 2, cx - u * 2 / 3, cy + u / 5, t);
+            draw_thick_line(ren, cx, cy - u / 2, cx + u * 2 / 3, cy + u / 5, t);
+            break;
+        }
+        case TB_RECONNECT: {
+            // Circular refresh arrow
+            int r = u;
+            int segs = 18;
+            for (int i = 0; i < segs; i++) {
+                double a1 = 0.5 + (4.9 * i) / segs;
+                double a2 = 0.5 + (4.9 * (i + 1)) / segs;
+                draw_thick_line(ren,
+                                cx + (int)llround(cos(a1) * r), cy + (int)llround(sin(a1) * r),
+                                cx + (int)llround(cos(a2) * r), cy + (int)llround(sin(a2) * r), t);
+            }
+            int ax = cx + (int)llround(cos(5.4) * r);
+            int ay = cy + (int)llround(sin(5.4) * r);
+            draw_thick_line(ren, ax, ay, ax - u / 2, ay - u / 5, t);
+            draw_thick_line(ren, ax, ay, ax + u / 5, ay - u * 3 / 5, t);
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+static void render_top_toolbar(SDL_Renderer *ren, int ww, double sx, double sy,
+                               bool usb_watch, bool show_bar, int hover_idx,
+                               bool is_recording, bool always_on_top) {
+    if (!show_bar) return;
+    int bar_px = (int)llround(TOP_BAR_HEIGHT * sy);
+    int rw = (int)llround(ww * sx);
+    SDL_Rect bg = {0, 0, rw, bar_px};
+    SDL_SetRenderDrawColor(ren, 24, 26, 32, 255);
+    SDL_RenderFillRect(ren, &bg);
+
+    // Subtle Apple 1px bottom hairline
+    SDL_SetRenderDrawColor(ren, 52, 56, 66, 255);
+    SDL_RenderDrawLine(ren, 0, bar_px - 1, rw, bar_px - 1);
+
+    const ToolbarBtn *btns = usb_watch ? kWatchToolbarBtns : kFullToolbarBtns;
+    int count = usb_watch ? (int)(sizeof(kWatchToolbarBtns) / sizeof(kWatchToolbarBtns[0]))
+                          : (int)(sizeof(kFullToolbarBtns) / sizeof(kFullToolbarBtns[0]));
+    int pad = 6;
+    int usable_w = ww - pad * 2;
+    if (usable_w < count * 20) usable_w = count * 20;
+    int btn_w = usable_w / count;
+    if (btn_w > 38) btn_w = 38;
+    int total_w = btn_w * count;
+    int start_x = (ww - total_w) / 2;
+
+    for (int i = 0; i < count; i++) {
+        int bx = start_x + i * btn_w;
+        int rx = (int)llround((bx + 2) * sx);
+        int ry = (int)llround(4 * sy);
+        int bw = (int)llround((btn_w - 4) * sx);
+        int bh = (int)llround((TOP_BAR_HEIGHT - 8) * sy);
+        bool active_rec = (btns[i].action == TB_REC && is_recording);
+        bool active_top = (btns[i].action == TB_TOP && always_on_top);
+
+        if (active_rec) {
+            SDL_Rect pill = {rx, ry, bw, bh};
+            SDL_SetRenderDrawColor(ren, 255, 69, 58, 72);
+            SDL_RenderFillRect(ren, &pill);
+        } else if (active_top) {
+            SDL_Rect pill = {rx, ry, bw, bh};
+            SDL_SetRenderDrawColor(ren, 10, 132, 255, 84);
+            SDL_RenderFillRect(ren, &pill);
+        } else if (i == hover_idx) {
+            SDL_Rect pill = {rx, ry, bw, bh};
+            SDL_SetRenderDrawColor(ren, 255, 255, 255, 34);
+            SDL_RenderFillRect(ren, &pill);
+        }
+
+        if (active_rec) {
+            SDL_SetRenderDrawColor(ren, 255, 69, 58, 255);
+        } else if (active_top) {
+            SDL_SetRenderDrawColor(ren, 74, 168, 255, 255);
+        } else if (i == hover_idx) {
+            SDL_SetRenderDrawColor(ren, 255, 255, 255, 255);
+        } else {
+            SDL_SetRenderDrawColor(ren, 205, 210, 222, 235);
+        }
+        int cx = (int)llround((bx + btn_w * 0.5) * sx);
+        int cy = (int)llround((TOP_BAR_HEIGHT * 0.5) * sy);
+        draw_toolbar_icon(ren, btns[i].action, cx, cy, sx);
+    }
 }
 
 static void build_desktop_path(const char *prefix, const char *ext, char *out, size_t cap) {
@@ -324,9 +603,10 @@ static int run_self_test(const char *host, int port, const char *token) {
         fprintf(stderr, "FAIL json escape\n");
         return 16;
     }
-    // 5. FFmpeg H.264 decoder check
-    if (avcodec_find_decoder(AV_CODEC_ID_H264) == NULL) {
-        fprintf(stderr, "FAIL ffmpeg h264 decoder missing\n");
+    // 5. H.264 decoder check (Apple VideoToolbox on macOS, FFmpeg libavcodec on Win/Linux)
+    const char *dec_backend = "ffmpeg";
+    if (!video_decoder_self_test(&dec_backend)) {
+        fprintf(stderr, "FAIL h264 decoder missing (%s)\n", dec_backend);
         return 17;
     }
     // 6. Optional live agent health check
@@ -340,11 +620,14 @@ static int run_self_test(const char *host, int port, const char *token) {
 
     SDL_version sv;
     SDL_GetVersion(&sv);
-    printf("{\"ok\":true,\"engine\":\"sdl2_ffmpeg\",\"sdl_version\":\"%u.%u.%u\","
-           "\"ffmpeg_h264\":true,\"usbmux_direct\":true,\"rotation_math\":\"pass\","
+    printf("{\"ok\":true,\"engine\":\"sdl2_%s\",\"h264_decoder\":\"%s\",\"sdl_version\":\"%u.%u.%u\","
+           "\"ffmpeg_h264\":true,\"usb_watch_supported\":%s,\"usbmux_direct\":true,\"rotation_math\":\"pass\","
            "\"coord_math\":\"pass\",\"json_escape\":\"pass\","
            "\"keyboard_ime\":\"SDL_StartTextInput\",\"agent_ok\":%s,\"agent_version\":\"%s\",\"transport\":\"%s\"}\n",
+           dec_backend,
+           dec_backend,
            sv.major, sv.minor, sv.patch,
+           video_usb_watch_supported() ? "true" : "false",
            hs.agent_ok ? "true" : "false",
            hs.version,
            hs.transport);
@@ -362,9 +645,11 @@ static void print_usage(const char *prog) {
            "  Click=Tap | Drag=Swipe | Wheel=Scroll | RightClick=Home | Drop .ipa=Install\n"
            "  Type directly (English / Chinese IME) | Ctrl/Cmd+V=Paste | Ctrl/Cmd+C=Copy from iPhone\n"
 #ifdef __APPLE__
-           "  Cmd+H Home | Cmd+L Lock | Cmd+U Wake | Cmd+S Shot | Cmd+E Record MP4 | Cmd+T Top | Cmd+R Reconnect | Cmd+2/3/4 540/720/900p\n",
+           "  Cmd+B Back | Cmd+H Home | Cmd+M Recents | Cmd+N Notif | Cmd+K ControlCenter | Cmd+=/Cmd+- Vol\n"
+           "  Cmd+L Lock | Cmd+U Wake | Cmd+S Shot | Cmd+E Record MP4 | Cmd+T Top | Cmd+1 1:1 | Cmd+2/3/4/5 Quality | Cmd+/ Bar | Cmd+R Reconnect | Cmd+Q Quit\n",
 #else
-           "  Alt+H Home | Alt+L Lock | Alt+U Wake | Alt+S Shot | Alt+E Record MP4 | Alt+T Top | Alt+R Reconnect | Alt+2/3/4 540/720/900p\n",
+           "  Alt+B Back | Alt+H Home | Alt+M Recents | Alt+N Notif | Alt+K ControlCenter | Alt+=/Alt+- Vol\n"
+           "  Alt+L Lock | Alt+U Wake | Alt+S Shot | Alt+E Record MP4 | Alt+T Top | Alt+1 1:1 | Alt+2/3/4/5 Quality | Alt+/ Bar | Alt+R Reconnect | Alt+Q Quit\n",
 #endif
            prog);
 }
@@ -379,9 +664,11 @@ int main(int argc, char **argv) {
     char token[128] = "";
     char sync_hub[256] = "";
     char custom_title[128] = "";
+    char device_name[128] = "";
     char usb_udid[128] = "";
     bool prefer_wifi = false;
     bool prefer_usb = false;
+    bool usb_watch = false;
     bool always_on_top = false;
     bool invert_scroll = false;
     bool self_test = false;
@@ -409,6 +696,10 @@ int main(int argc, char **argv) {
             prefer_usb = true;
         } else if (strcmp(argv[i], "--usb") == 0) {
             prefer_usb = true;
+        } else if (strcmp(argv[i], "--usb-watch") == 0) {
+            usb_watch = true;
+        } else if (strcmp(argv[i], "--device-name") == 0 && i + 1 < argc) {
+            snprintf(device_name, sizeof(device_name), "%s", argv[++i]);
         } else if (strcmp(argv[i], "--wifi") == 0) {
             prefer_wifi = true;
         } else if (strcmp(argv[i], "--title") == 0 && i + 1 < argc) {
@@ -443,7 +734,7 @@ int main(int argc, char **argv) {
         }
     }
 
-    if (!agent_url[0]) {
+    if (!usb_watch && !agent_url[0]) {
         if (prefer_usb) {
             snprintf(agent_url, sizeof(agent_url), "usbmux://%s", usb_udid[0] ? usb_udid : "auto");
         } else if (prefer_wifi) {
@@ -466,12 +757,20 @@ int main(int argc, char **argv) {
 
     char host[256] = "127.0.0.1";
     int port = 8099;
-    net_parse_url(agent_url, host, sizeof(host), &port);
+    if (agent_url[0]) {
+        net_parse_url(agent_url, host, sizeof(host), &port);
+    }
 
     if (self_test) {
         int rc = run_self_test(host, port, token);
         net_cleanup();
         return rc;
+    }
+
+    if (usb_watch && !video_usb_watch_supported()) {
+        fprintf(stderr, "[ERROR] --usb-watch (unjailbroken CoreMediaIO) is only supported on macOS.\n");
+        net_cleanup();
+        return 2;
     }
 
     SDL_SetMainReady();
@@ -489,7 +788,9 @@ int main(int argc, char **argv) {
     memset(&hs, 0, sizeof(hs));
     hs.screen_w = 390.0;
     hs.screen_h = 844.0;
-    query_health_and_frontmost(host, port, token, &hs);
+    if (!usb_watch) {
+        query_health_and_frontmost(host, port, token, &hs);
+    }
 
     SDL_Rect usable = {0, 0, 1280, 860};
     if (SDL_GetDisplayUsableBounds(0, &usable) == 0 && usable.h > 460) {
@@ -497,20 +798,22 @@ int main(int argc, char **argv) {
     }
     int init_h = max_height;
     int init_w = (int)llround((double)init_h * (hs.screen_w / hs.screen_h));
-    if (init_w < 260) init_w = 260;
+    if (init_w < 280) init_w = 280;
+    bool show_toolbar = true;
+    int init_win_h = init_h + TOP_BAR_HEIGHT;
 
     uint32_t win_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
     if (always_on_top) win_flags |= SDL_WINDOW_ALWAYS_ON_TOP;
 
-    const char *base_label = custom_title[0] ? custom_title : (hs.device_name[0] ? hs.device_name : "iOS Scrcpy");
-    SDL_Window *win = SDL_CreateWindow(base_label, pos_x, pos_y, init_w, init_h, win_flags);
+    const char *base_label = custom_title[0] ? custom_title : (device_name[0] ? device_name : (hs.device_name[0] ? hs.device_name : "MuScrcpy"));
+    SDL_Window *win = SDL_CreateWindow(base_label, pos_x, pos_y, init_w, init_win_h, win_flags);
     if (!win) {
         fprintf(stderr, "[ERROR] SDL_CreateWindow failed: %s\n", SDL_GetError());
         SDL_Quit();
         net_cleanup();
         return 1;
     }
-    SDL_SetWindowMinimumSize(win, 240, 320);
+    SDL_SetWindowMinimumSize(win, 260, 354);
 
     SDL_Renderer *ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
     if (!ren) ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED);
@@ -523,24 +826,30 @@ int main(int argc, char **argv) {
     }
     SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
 
-    SDL_StartTextInput();
-    SDL_Rect ime_rect = {init_w / 2 - 40, init_h - 40, 80, 24};
-    SDL_SetTextInputRect(&ime_rect);
+    if (!usb_watch) {
+        SDL_StartTextInput();
+        SDL_Rect ime_rect = {init_w / 2 - 40, init_h - 40, 80, 24};
+        SDL_SetTextInputRect(&ime_rect);
+    }
 
     uint32_t ev_new_frame = SDL_RegisterEvents(1);
-    InputQueue *iq = input_queue_create(host, port, token, sync_hub);
-    VideoStream *vs = video_stream_create(host, port, token, target_fps, stream_width, bitrate, ev_new_frame);
+    InputQueue *iq = usb_watch ? NULL : input_queue_create(host, port, token, sync_hub);
+    VideoStream *vs = usb_watch
+        ? video_stream_create_usb_watch(device_name, ev_new_frame)
+        : video_stream_create(host, port, token, target_fps, stream_width, bitrate, ev_new_frame);
 
     FrontmostPoller fp;
     memset(&fp, 0, sizeof(fp));
-    snprintf(fp.host, sizeof(fp.host), "%s", host);
-    fp.port = port;
-    snprintf(fp.token, sizeof(fp.token), "%s", token);
-    snprintf(fp.frontmost, sizeof(fp.frontmost), "%s", hs.frontmost);
     fp.mutex = SDL_CreateMutex();
-    fp.thread = SDL_CreateThread(frontmost_poller_fn, "ios_scrcpy_meta", &fp);
+    if (!usb_watch) {
+        snprintf(fp.host, sizeof(fp.host), "%s", host);
+        fp.port = port;
+        snprintf(fp.token, sizeof(fp.token), "%s", token);
+        snprintf(fp.frontmost, sizeof(fp.frontmost), "%s", hs.frontmost);
+        fp.thread = SDL_CreateThread(frontmost_poller_fn, "ios_scrcpy_meta", &fp);
+    }
 
-    AVFrame *frame = av_frame_alloc();
+    VideoFrame *frame = video_frame_alloc();
     SDL_Texture *tex = NULL;
     int tex_w = 0, tex_h = 0;
     int cur_rot_deg = 0;
@@ -570,6 +879,8 @@ int main(int argc, char **argv) {
     uint32_t scroll_last_ticks = 0;
 
     bool ime_composing = false;
+    int toolbar_hover_idx = -1;
+    const char *toolbar_hover_tip = NULL;
     uint32_t last_title_ticks = 0;
     char toast_title[320] = "";
     uint32_t toast_until = 0;
@@ -586,7 +897,7 @@ int main(int argc, char **argv) {
                     if (video_stream_take_frame(vs, frame, &new_rot)) {
                         bool rot_changed = (new_rot != cur_rot_deg);
                         cur_rot_deg = new_rot;
-                        uint32_t need_fmt = (frame->format == AV_PIX_FMT_NV12) ? SDL_PIXELFORMAT_NV12 : SDL_PIXELFORMAT_IYUV;
+                        uint32_t need_fmt = (frame->format == VIDEO_FMT_NV12) ? SDL_PIXELFORMAT_NV12 : SDL_PIXELFORMAT_IYUV;
                         if (!tex || tex_w != frame->width || tex_h != frame->height || tex_fmt != need_fmt) {
                             if (tex) SDL_DestroyTexture(tex);
                             tex = SDL_CreateTexture(ren, need_fmt, SDL_TEXTUREACCESS_STREAMING, frame->width, frame->height);
@@ -596,28 +907,30 @@ int main(int argc, char **argv) {
                         }
                         if ((!snapped_aspect || rot_changed) && tex_w > 0 && tex_h > 0) {
                             snapped_aspect = true;
+                            int cur_tb = show_toolbar ? TOP_BAR_HEIGHT : 0;
                             bool swapped = (cur_rot_deg == 90 || cur_rot_deg == 270);
                             double dw = swapped ? (double)tex_h : (double)tex_w;
                             double dh = swapped ? (double)tex_w : (double)tex_h;
                             int cw = 0, ch = 0;
                             SDL_GetWindowSize(win, &cw, &ch);
-                            int target_h = swapped ? (int)llround((double)max_height * (dh / dw) * 0.85) : max_height;
-                            if (target_h < 340) target_h = 340;
-                            if (target_h > usable.h - 60) target_h = usable.h - 60;
-                            int target_w = (int)llround((double)target_h * (dw / dh));
+                            int target_stage_h = swapped ? (int)llround((double)max_height * (dh / dw) * 0.85) : max_height;
+                            if (target_stage_h < 340) target_stage_h = 340;
+                            if (target_stage_h > usable.h - 60 - cur_tb) target_stage_h = usable.h - 60 - cur_tb;
+                            int target_w = (int)llround((double)target_stage_h * (dw / dh));
                             if (target_w > usable.w - 60) {
                                 target_w = usable.w - 60;
-                                target_h = (int)llround((double)target_w * (dh / dw));
+                                target_stage_h = (int)llround((double)target_w * (dh / dw));
                             }
-                            if (target_w >= 240 && target_h >= 240 && (cw != target_w || ch != target_h)) {
+                            int target_h = target_stage_h + cur_tb;
+                            if (target_w >= 260 && target_h >= 260 && (cw != target_w || ch != target_h)) {
                                 SDL_SetWindowSize(win, target_w, target_h);
                             }
                         }
                         if (tex) {
                             if (need_fmt == SDL_PIXELFORMAT_NV12) {
 #if SDL_VERSION_ATLEAST(2, 0, 12)
-                                SDL_UpdateNVTexture(tex, NULL, frame->data[0], frame->linesize[0],
-                                                    frame->data[1], frame->linesize[1]);
+                                SDL_UpdateNVTexture(tex, NULL, frame->plane0, frame->stride0,
+                                                    frame->plane1, frame->stride1);
 #else
                                 void *pixels = NULL;
                                 int pitch = 0;
@@ -628,7 +941,7 @@ int main(int argc, char **argv) {
                                     size_t y_bytes = (size_t)(w < pitch ? w : pitch);
                                     for (int r = 0; r < h; ++r) {
                                         memcpy(dst_y + (size_t)r * (size_t)pitch,
-                                               frame->data[0] + (size_t)r * (size_t)frame->linesize[0],
+                                               frame->plane0 + (size_t)r * (size_t)frame->stride0,
                                                y_bytes);
                                     }
                                     uint8_t *dst_uv = dst_y + (size_t)h * (size_t)pitch;
@@ -637,7 +950,7 @@ int main(int argc, char **argv) {
                                     size_t uv_bytes = (size_t)(uv_w < pitch ? uv_w : pitch);
                                     for (int r = 0; r < uv_h; ++r) {
                                         memcpy(dst_uv + (size_t)r * (size_t)pitch,
-                                               frame->data[1] + (size_t)r * (size_t)frame->linesize[1],
+                                               frame->plane1 + (size_t)r * (size_t)frame->stride1,
                                                uv_bytes);
                                     }
                                     SDL_UnlockTexture(tex);
@@ -645,9 +958,9 @@ int main(int argc, char **argv) {
 #endif
                             } else {
                                 SDL_UpdateYUVTexture(tex, NULL,
-                                                     frame->data[0], frame->linesize[0],
-                                                     frame->data[1], frame->linesize[1],
-                                                     frame->data[2], frame->linesize[2]);
+                                                     frame->plane0, frame->stride0,
+                                                     frame->plane1, frame->stride1,
+                                                     frame->plane2, frame->stride2);
                             }
                         }
                     }
@@ -679,12 +992,29 @@ int main(int argc, char **argv) {
                         SDL_Rect r = {e.window.data1 / 2 - 40, e.window.data2 - 40, 80, 24};
                         SDL_SetTextInputRect(&r);
                     } else if (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
-                        SDL_StartTextInput();
+                        if (!usb_watch) SDL_StartTextInput();
+                    } else if (e.window.event == SDL_WINDOWEVENT_LEAVE) {
+                        toolbar_hover_idx = -1;
+                        toolbar_hover_tip = NULL;
                     }
                 } else if (e.type == SDL_MOUSEMOTION) {
                     int ww = 0, wh = 0;
                     SDL_GetWindowSize(win, &ww, &wh);
-                    MappedPoint mp = map_window_to_ios_rot(e.motion.x, e.motion.y, ww, wh,
+                    int tb_h = show_toolbar ? TOP_BAR_HEIGHT : 0;
+                    const ToolbarBtn *hbtn = NULL;
+                    int hidx = toolbar_hit_test(e.motion.x, e.motion.y, ww, usb_watch, show_toolbar, &hbtn);
+                    if (hidx != toolbar_hover_idx) {
+                        toolbar_hover_idx = hidx;
+                        toolbar_hover_tip = hbtn ? hbtn->tooltip : NULL;
+                        last_title_ticks = 0; // Update window title immediately on button hover
+                    }
+                    if (!iq || (e.motion.y < tb_h && !dragging)) {
+                        hover_inside = false;
+                        continue;
+                    }
+                    int stage_h = wh - tb_h;
+                    if (stage_h < 40) stage_h = 40;
+                    MappedPoint mp = map_window_to_ios_rot(e.motion.x, e.motion.y - tb_h, ww, stage_h,
                                                            tex_w > 0 ? tex_w : hs.screen_w,
                                                            tex_h > 0 ? tex_h : hs.screen_h,
                                                            cur_rot_deg, hs.screen_w, hs.screen_h);
@@ -709,12 +1039,105 @@ int main(int argc, char **argv) {
                         }
                     }
                 } else if (e.type == SDL_MOUSEBUTTONDOWN) {
+                    int ww = 0, wh = 0;
+                    SDL_GetWindowSize(win, &ww, &wh);
+                    int tb_h = show_toolbar ? TOP_BAR_HEIGHT : 0;
+                    if (e.button.button == SDL_BUTTON_LEFT && show_toolbar && e.button.y < tb_h) {
+                        const ToolbarBtn *cbtn = NULL;
+                        if (toolbar_hit_test(e.button.x, e.button.y, ww, usb_watch, show_toolbar, &cbtn) >= 0 && cbtn) {
+                            bool shift_held = (SDL_GetModState() & KMOD_SHIFT) != 0;
+                            switch (cbtn->action) {
+                                case TB_BACK:
+                                    if (iq) input_queue_swipe(iq, 6.0, hs.screen_h * 0.5, hs.screen_w * 0.68, hs.screen_h * 0.5,
+                                                              6.0 / hs.screen_w, 0.5, 0.68, 0.5, 0.22, 10);
+                                    break;
+                                case TB_HOME:
+                                    if (iq) input_queue_press(iq, "home");
+                                    break;
+                                case TB_RECENTS:
+                                    if (iq) input_queue_swipe(iq, hs.screen_w * 0.5, hs.screen_h - 8.0, hs.screen_w * 0.5, hs.screen_h * 0.55,
+                                                              0.5, 0.99, 0.5, 0.55, 0.42, 16);
+                                    break;
+                                case TB_VOL_UP:
+                                    if (iq) input_queue_press(iq, "volume_up");
+                                    break;
+                                case TB_VOL_DOWN:
+                                    if (iq) input_queue_press(iq, "volume_down");
+                                    break;
+                                case TB_SHOT:
+                                    if (iq) {
+                                        char saved[256] = "";
+                                        if (save_screenshot_png(host, port, token, saved, sizeof(saved))) {
+                                            snprintf(toast_title, sizeof(toast_title), "已保存截图 -> %s", saved);
+                                            toast_until = SDL_GetTicks() + 2500;
+                                            last_title_ticks = 0;
+                                        }
+                                    }
+                                    break;
+                                case TB_REC:
+                                    if (iq) {
+                                        if (!is_recording) {
+                                            char rec_p[512];
+                                            build_desktop_path("ios_scrcpy_rec", "h264", rec_p, sizeof(rec_p));
+                                            if (video_stream_start_recording(vs, rec_p)) {
+                                                is_recording = true;
+                                                snprintf(toast_title, sizeof(toast_title), "● 开始无损录屏（再点红点停止保存 MP4）");
+                                                toast_until = SDL_GetTicks() + 2500;
+                                                last_title_ticks = 0;
+                                            }
+                                        } else {
+                                            char raw_p[512] = "", final_p[512] = "";
+                                            if (video_stream_stop_recording(vs, raw_p, sizeof(raw_p))) {
+                                                is_recording = false;
+                                                remux_h264_to_mp4(raw_p, final_p, sizeof(final_p));
+                                                snprintf(toast_title, sizeof(toast_title), "已保存录屏 -> %s", final_p);
+                                                toast_until = SDL_GetTicks() + 3000;
+                                                last_title_ticks = 0;
+                                            }
+                                        }
+                                    }
+                                    break;
+                                case TB_LOCK:
+                                    if (iq) {
+                                        if (shift_held) input_queue_wake(iq);
+                                        else input_queue_press(iq, "lock");
+                                    }
+                                    break;
+                                case TB_TOP:
+                                    always_on_top = !always_on_top;
+#if SDL_VERSION_ATLEAST(2, 0, 16)
+                                    SDL_SetWindowAlwaysOnTop(win, always_on_top ? SDL_TRUE : SDL_FALSE);
+#endif
+                                    snprintf(toast_title, sizeof(toast_title), always_on_top ? "已开启窗口置顶" : "已取消窗口置顶");
+                                    toast_until = SDL_GetTicks() + 1400;
+                                    last_title_ticks = 0;
+                                    break;
+                                case TB_RECONNECT:
+                                    video_stream_destroy(vs);
+                                    is_recording = false;
+                                    vs = usb_watch
+                                        ? video_stream_create_usb_watch(device_name, ev_new_frame)
+                                        : video_stream_create(host, port, token, target_fps, stream_width, bitrate, ev_new_frame);
+                                    snprintf(toast_title, sizeof(toast_title), "正在重新连接视频流...");
+                                    toast_until = SDL_GetTicks() + 1500;
+                                    last_title_ticks = 0;
+                                    break;
+                                default:
+                                    break;
+                            }
+                        }
+                        continue;
+                    }
+                    if (!iq) continue;
                     if (e.button.button == SDL_BUTTON_RIGHT) {
                         input_queue_press(iq, "home");
+                    } else if (e.button.button == SDL_BUTTON_X1) {
+                        input_queue_swipe(iq, 6.0, hs.screen_h * 0.5, hs.screen_w * 0.68, hs.screen_h * 0.5,
+                                          6.0 / hs.screen_w, 0.5, 0.68, 0.5, 0.22, 10);
                     } else if (e.button.button == SDL_BUTTON_LEFT) {
-                        int ww = 0, wh = 0;
-                        SDL_GetWindowSize(win, &ww, &wh);
-                        MappedPoint mp = map_window_to_ios_rot(e.button.x, e.button.y, ww, wh,
+                        int stage_h = wh - tb_h;
+                        if (stage_h < 40) stage_h = 40;
+                        MappedPoint mp = map_window_to_ios_rot(e.button.x, e.button.y - tb_h, ww, stage_h,
                                                                tex_w > 0 ? tex_w : hs.screen_w,
                                                                tex_h > 0 ? tex_h : hs.screen_h,
                                                                cur_rot_deg, hs.screen_w, hs.screen_h);
@@ -742,11 +1165,14 @@ int main(int argc, char **argv) {
                             }
                         }
                     }
-                } else if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT && dragging) {
+                } else if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT && dragging && iq) {
                     dragging = false;
                     int ww = 0, wh = 0;
                     SDL_GetWindowSize(win, &ww, &wh);
-                    MappedPoint end_ios = map_window_to_ios_rot(e.button.x, e.button.y, ww, wh,
+                    int tb_h = show_toolbar ? TOP_BAR_HEIGHT : 0;
+                    int stage_h = wh - tb_h;
+                    if (stage_h < 40) stage_h = 40;
+                    MappedPoint end_ios = map_window_to_ios_rot(e.button.x, e.button.y - tb_h, ww, stage_h,
                                                                 tex_w > 0 ? tex_w : hs.screen_w,
                                                                 tex_h > 0 ? tex_h : hs.screen_h,
                                                                 cur_rot_deg, hs.screen_w, hs.screen_h);
@@ -783,11 +1209,15 @@ int main(int argc, char **argv) {
                         input_queue_swipe(iq, drag_start_ios.x, drag_start_ios.y, end_ios.x, end_ios.y,
                                           drag_start_ios.nx, drag_start_ios.ny, end_ios.nx, end_ios.ny, dt, 14);
                     }
-                } else if (e.type == SDL_MOUSEWHEEL) {
+                } else if (e.type == SDL_MOUSEWHEEL && iq) {
                     int mx = 0, my = 0, ww = 0, wh = 0;
                     SDL_GetMouseState(&mx, &my);
                     SDL_GetWindowSize(win, &ww, &wh);
-                    MappedPoint mp = map_window_to_ios_rot(mx, my, ww, wh,
+                    int tb_h = show_toolbar ? TOP_BAR_HEIGHT : 0;
+                    if (my < tb_h) continue;
+                    int stage_h = wh - tb_h;
+                    if (stage_h < 40) stage_h = 40;
+                    MappedPoint mp = map_window_to_ios_rot(mx, my - tb_h, ww, stage_h,
                                                            tex_w > 0 ? tex_w : hs.screen_w,
                                                            tex_h > 0 ? tex_h : hs.screen_h,
                                                            cur_rot_deg, hs.screen_w, hs.screen_h);
@@ -814,7 +1244,7 @@ int main(int argc, char **argv) {
                     }
                 } else if (e.type == SDL_TEXTEDITING) {
                     ime_composing = (e.edit.text[0] != '\0');
-                } else if (e.type == SDL_TEXTINPUT) {
+                } else if (e.type == SDL_TEXTINPUT && iq) {
                     ime_composing = false;
                     if (e.text.text[0] != '\0') {
                         input_queue_type(iq, e.text.text, "auto");
@@ -835,28 +1265,84 @@ int main(int argc, char **argv) {
                     bool edit_mod = ctrl && !alt && !gui;
 #endif
                     if (app_mod) {
-                        if (sym == SDLK_q) {
+                        if (sym == SDLK_q || sym == SDLK_w) {
                             running = false;
-                            continue;
-                        } else if (sym == SDLK_h) {
-                            input_queue_press(iq, "home");
-                            continue;
-                        } else if (sym == SDLK_l) {
-                            input_queue_press(iq, "lock");
-                            continue;
-                        } else if (sym == SDLK_u) {
-                            input_queue_wake(iq);
                             continue;
                         } else if (sym == SDLK_t) {
                             always_on_top = !always_on_top;
 #if SDL_VERSION_ATLEAST(2, 0, 16)
                             SDL_SetWindowAlwaysOnTop(win, always_on_top ? SDL_TRUE : SDL_FALSE);
 #endif
+                            snprintf(toast_title, sizeof(toast_title), always_on_top ? "已开启窗口置顶" : "已取消窗口置顶");
+                            toast_until = SDL_GetTicks() + 1400;
+                            last_title_ticks = 0;
+                            continue;
+                        } else if (sym == SDLK_SLASH) {
+                            show_toolbar = !show_toolbar;
+                            toolbar_hover_idx = -1;
+                            toolbar_hover_tip = NULL;
+                            int cw = 0, ch = 0;
+                            SDL_GetWindowSize(win, &cw, &ch);
+                            int nh = ch + (show_toolbar ? TOP_BAR_HEIGHT : -TOP_BAR_HEIGHT);
+                            if (nh < 320) nh = 320;
+                            SDL_SetWindowSize(win, cw, nh);
+                            snprintf(toast_title, sizeof(toast_title), show_toolbar ? "已显示顶部快捷栏" : "已隐藏顶部快捷栏（按 " MOD_SYM "/ 恢复）");
+                            toast_until = SDL_GetTicks() + 1600;
+                            last_title_ticks = 0;
+                            continue;
+                        } else if (sym == SDLK_1) {
+                            snapped_aspect = false;
+                            int cur_tb = show_toolbar ? TOP_BAR_HEIGHT : 0;
+                            bool swapped = (cur_rot_deg == 90 || cur_rot_deg == 270);
+                            double dw = swapped ? (tex_h > 0 ? (double)tex_h : hs.screen_h) : (tex_w > 0 ? (double)tex_w : hs.screen_w);
+                            double dh = swapped ? (tex_w > 0 ? (double)tex_w : hs.screen_w) : (tex_h > 0 ? (double)tex_h : hs.screen_h);
+                            int th = max_height;
+                            int tw = (int)llround((double)th * (dw / dh));
+                            if (tw < 280) tw = 280;
+                            SDL_SetWindowSize(win, tw, th + cur_tb);
                             continue;
                         } else if (sym == SDLK_r) {
                             video_stream_destroy(vs);
                             is_recording = false;
-                            vs = video_stream_create(host, port, token, target_fps, stream_width, bitrate, ev_new_frame);
+                            vs = usb_watch
+                                ? video_stream_create_usb_watch(device_name, ev_new_frame)
+                                : video_stream_create(host, port, token, target_fps, stream_width, bitrate, ev_new_frame);
+                            snprintf(toast_title, sizeof(toast_title), "正在重新连接视频流...");
+                            toast_until = SDL_GetTicks() + 1500;
+                            last_title_ticks = 0;
+                            continue;
+                        }
+                        if (!iq) continue;
+                        if (sym == SDLK_h) {
+                            input_queue_press(iq, "home");
+                            continue;
+                        } else if (sym == SDLK_b) {
+                            input_queue_swipe(iq, 6.0, hs.screen_h * 0.5, hs.screen_w * 0.68, hs.screen_h * 0.5,
+                                              6.0 / hs.screen_w, 0.5, 0.68, 0.5, 0.22, 10);
+                            continue;
+                        } else if (sym == SDLK_m) {
+                            input_queue_swipe(iq, hs.screen_w * 0.5, hs.screen_h - 8.0, hs.screen_w * 0.5, hs.screen_h * 0.55,
+                                              0.5, 0.99, 0.5, 0.55, 0.42, 16);
+                            continue;
+                        } else if (sym == SDLK_n) {
+                            input_queue_swipe(iq, hs.screen_w * 0.3, 6.0, hs.screen_w * 0.3, hs.screen_h * 0.72,
+                                              0.3, 0.01, 0.3, 0.72, 0.24, 10);
+                            continue;
+                        } else if (sym == SDLK_k) {
+                            input_queue_swipe(iq, hs.screen_w * 0.88, 6.0, hs.screen_w * 0.88, hs.screen_h * 0.52,
+                                              0.88, 0.01, 0.88, 0.52, 0.24, 10);
+                            continue;
+                        } else if (sym == SDLK_EQUALS || sym == SDLK_KP_PLUS) {
+                            input_queue_press(iq, "volume_up");
+                            continue;
+                        } else if (sym == SDLK_MINUS || sym == SDLK_KP_MINUS) {
+                            input_queue_press(iq, "volume_down");
+                            continue;
+                        } else if (sym == SDLK_l) {
+                            input_queue_press(iq, "lock");
+                            continue;
+                        } else if (sym == SDLK_u) {
+                            input_queue_wake(iq);
                             continue;
                         } else if (sym == SDLK_e) {
                             if (!is_recording) {
@@ -866,6 +1352,7 @@ int main(int argc, char **argv) {
                                     is_recording = true;
                                     snprintf(toast_title, sizeof(toast_title), "● 开始无损录屏（再按一次停止保存 MP4）");
                                     toast_until = SDL_GetTicks() + 2500;
+                                    last_title_ticks = 0;
                                 }
                             } else {
                                 char raw_p[512] = "", final_p[512] = "";
@@ -874,6 +1361,7 @@ int main(int argc, char **argv) {
                                     remux_h264_to_mp4(raw_p, final_p, sizeof(final_p));
                                     snprintf(toast_title, sizeof(toast_title), "已保存录屏 -> %s", final_p);
                                     toast_until = SDL_GetTicks() + 3000;
+                                    last_title_ticks = 0;
                                 }
                             }
                             continue;
@@ -882,20 +1370,26 @@ int main(int argc, char **argv) {
                             if (save_screenshot_png(host, port, token, saved, sizeof(saved))) {
                                 snprintf(toast_title, sizeof(toast_title), "已保存截图 -> %s", saved);
                                 toast_until = SDL_GetTicks() + 2500;
+                                last_title_ticks = 0;
                             }
                             continue;
                         } else if (sym == SDLK_2 || sym == SDLK_3 || sym == SDLK_4 || sym == SDLK_5) {
-                            if (sym == SDLK_2) { stream_width = 540; bitrate = 3500000; }
-                            else if (sym == SDLK_3) { stream_width = 720; bitrate = 4500000; }
-                            else if (sym == SDLK_4) { stream_width = 900; bitrate = 6000000; }
-                            else { stream_width = 3840; bitrate = 16000000; }
+                            const char *qname = "原画";
+                            if (sym == SDLK_2) { stream_width = 540; bitrate = 3500000; qname = "540p"; }
+                            else if (sym == SDLK_3) { stream_width = 720; bitrate = 4500000; qname = "720p"; }
+                            else if (sym == SDLK_4) { stream_width = 900; bitrate = 6000000; qname = "900p"; }
+                            else { stream_width = 3840; bitrate = 16000000; qname = "原画"; }
                             video_stream_destroy(vs);
                             is_recording = false;
                             vs = video_stream_create(host, port, token, target_fps, stream_width, bitrate, ev_new_frame);
+                            snprintf(toast_title, sizeof(toast_title), "切换画质 -> %s", qname);
+                            toast_until = SDL_GetTicks() + 1600;
+                            last_title_ticks = 0;
                             continue;
                         }
                     }
 
+                    if (!iq) continue;
                     if (edit_mod) {
                         if (sym == SDLK_v) {
                             char *clip = SDL_GetClipboardText();
@@ -967,9 +1461,11 @@ int main(int argc, char **argv) {
             }
         }
 
-        if (now_ticks - last_title_ticks >= 300) {
+        if (now_ticks - last_title_ticks >= 240 || last_title_ticks == 0) {
             last_title_ticks = now_ticks;
-            if (toast_until > now_ticks && toast_title[0]) {
+            if (toolbar_hover_tip && toolbar_hover_tip[0]) {
+                SDL_SetWindowTitle(win, toolbar_hover_tip);
+            } else if (toast_until > now_ticks && toast_title[0]) {
                 SDL_SetWindowTitle(win, toast_title);
             } else {
                 VideoStats st;
@@ -979,19 +1475,27 @@ int main(int argc, char **argv) {
                 snprintf(cur_front, sizeof(cur_front), "%s", fp.frontmost);
                 SDL_UnlockMutex(fp.mutex);
                 char title[420];
-                const char *tr = net_is_usbmux_host(host) ? "USB直连" : ((strcmp(hs.transport, "wifi") == 0) ? "Wi-Fi" : "USB");
-                const char *rec_tag = st.recording ? " ●REC" : "";
-                if (st.connected && st.fps > 0.5) {
-                    snprintf(title, sizeof(title),
-                             "%s%s · %s %.0f FPS · %.0f kbps%s%s",
-                             base_label, rec_tag, tr, st.fps, st.kbps,
-                             cur_front[0] ? " · " : "", cur_front);
-                    if (hover_inside) {
-                        size_t tl = strlen(title);
-                        snprintf(title + tl, sizeof(title) - tl, " · (%.0f, %.0f)", hover_ix, hover_iy);
+                if (usb_watch) {
+                    if (st.connected && st.fps > 0.5) {
+                        snprintf(title, sizeof(title), "%s · USB 原生 %.0f FPS (仅观看)", base_label, st.fps);
+                    } else {
+                        snprintf(title, sizeof(title), "%s · %s", base_label, st.status_msg[0] ? st.status_msg : "等待 USB 画面...");
                     }
                 } else {
-                    snprintf(title, sizeof(title), "%s · %s", base_label, st.status_msg[0] ? st.status_msg : "连接中...");
+                    const char *tr = net_is_usbmux_host(host) ? "USB直连" : ((strcmp(hs.transport, "wifi") == 0) ? "Wi-Fi" : "USB");
+                    const char *rec_tag = st.recording ? " ●REC" : "";
+                    if (st.connected && st.fps > 0.5) {
+                        snprintf(title, sizeof(title),
+                                 "%s%s · %s %.0f FPS · %.0f kbps%s%s",
+                                 base_label, rec_tag, tr, st.fps, st.kbps,
+                                 cur_front[0] ? " · " : "", cur_front);
+                        if (hover_inside) {
+                            size_t tl = strlen(title);
+                            snprintf(title + tl, sizeof(title) - tl, " · (%.0f, %.0f)", hover_ix, hover_iy);
+                        }
+                    } else {
+                        snprintf(title, sizeof(title), "%s · %s", base_label, st.status_msg[0] ? st.status_msg : "连接中...");
+                    }
                 }
                 SDL_SetWindowTitle(win, title);
             }
@@ -1006,11 +1510,15 @@ int main(int argc, char **argv) {
         SDL_SetRenderDrawColor(ren, 12, 14, 18, 255);
         SDL_RenderClear(ren);
 
+        int top_bar_px = show_toolbar ? (int)llround(TOP_BAR_HEIGHT * sy) : 0;
         if (tex && tex_w > 0 && tex_h > 0) {
             bool swapped = (cur_rot_deg == 90 || cur_rot_deg == 270);
             double disp_w = swapped ? (double)tex_h : (double)tex_w;
             double disp_h = swapped ? (double)tex_w : (double)tex_h;
-            FitRect fit = compute_aspect_fit((double)rw, (double)rh, disp_w, disp_h);
+            int stage_rh = rh - top_bar_px;
+            if (stage_rh < 40) stage_rh = 40;
+            FitRect fit = compute_aspect_fit((double)rw, (double)stage_rh, disp_w, disp_h);
+            fit.y += (double)top_bar_px;
             // For SDL_RenderCopyEx rotated around center, dst rect has pre-rotation aspect centered on fit!
             double cx = fit.x + fit.w * 0.5;
             double cy = fit.y + fit.h * 0.5;
@@ -1025,13 +1533,16 @@ int main(int argc, char **argv) {
             SDL_RenderCopyEx(ren, tex, NULL, &dst, (double)cur_rot_deg, NULL, SDL_FLIP_NONE);
         }
 
+        render_top_toolbar(ren, ww, sx, sy, usb_watch, show_toolbar, toolbar_hover_idx, is_recording, always_on_top);
+
         if (dragging) {
             if (live_touch_active || pinch_active) {
                 SDL_SetRenderDrawColor(ren, 76, 141, 255, 220);
                 draw_circle_outline(ren, (int)llround(drag_cur_wx * sx), (int)llround(drag_cur_wy * sy), (int)llround(11.0 * sx));
                 if (pinch_active) {
+                    double tb_h_d = show_toolbar ? (double)TOP_BAR_HEIGHT : 0.0;
                     int mx2 = (int)llround(((double)ww - drag_cur_wx) * sx);
-                    int my2 = (int)llround(((double)wh - drag_cur_wy) * sy);
+                    int my2 = (int)llround(((double)wh + tb_h_d - drag_cur_wy) * sy);
                     draw_circle_outline(ren, mx2, my2, (int)llround(11.0 * sx));
                 }
             } else if (hypot(drag_cur_wx - drag_start_wx, drag_cur_wy - drag_start_wy) >= 8.0) {
@@ -1069,9 +1580,9 @@ int main(int argc, char **argv) {
     if (fp.thread) SDL_WaitThread(fp.thread, NULL);
     SDL_DestroyMutex(fp.mutex);
     video_stream_destroy(vs);
-    input_queue_destroy(iq);
+    if (iq) input_queue_destroy(iq);
     if (tex) SDL_DestroyTexture(tex);
-    av_frame_free(&frame);
+    video_frame_free(frame);
     SDL_DestroyRenderer(ren);
     SDL_DestroyWindow(win);
     SDL_Quit();

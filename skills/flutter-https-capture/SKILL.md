@@ -20,10 +20,10 @@ Follow this decision tree strictly instead of telling the user to "install a use
 
 Even before TLS verification happens, Wi-Fi manual HTTP proxy (`http_proxy`) is ignored by Dart `HttpClient` unless explicitly coded by the developer.
 
-1. **Mandatory Transport Layer**: Route traffic at Layer 3/4 so TCP `:443` reaches your MITM listener:
-   - **Android (No Root)**: Use a local VPN-to-Proxy tool (`ProxyDroid`, `Tun2Socks`, `Clash TUN`, `Reqable VPN mode`, or `HTTP Toolkit` VPN mode) forwarding `:80/:443` to your desktop `mitmproxy` / `Burp`.
-   - **Android (Root)**: Use `iptables -t nat -A OUTPUT -p tcp --dport 443 -j DNAT --to-destination <HOST_IP>:<PORT>`.
-   - **iOS**: Use `Shadowrocket` / `Surge` / `Stash` TUN rule forwarding target process/domain TCP `:443` to the MITM host.
+1. **Mandatory Transport Layer**: Route traffic at Layer 3/4 so TCP `:443` reaches your MITM listener (`MuProxy` listens for **HTTP, HTTPS CONNECT, and SOCKS5 on the same port `:8080`** while stripping HTTP/3 `Alt-Svc` headers):
+   - **Android (No Root)**: Use a local VPN-to-Proxy tool (`ProxyDroid`, `Tun2Socks`, `Clash TUN`, `Reqable VPN mode`, or `HTTP Toolkit` VPN mode) forwarding `:80/:443` via either **SOCKS5** or **HTTP CONNECT** to `<HOST_IP>:8080` (`MuProxy` / `mitmproxy` / `Burp`).
+   - **Android (Root)**: Use `ProxyDroid` global SOCKS5/HTTP transparent proxy to `<HOST_IP>:8080` (or `127.0.0.1:8080` over `adb reverse tcp:8080 tcp:8080`), or `iptables -t nat -A OUTPUT -p tcp --dport 443 -j DNAT --to-destination <HOST_IP>:<PORT>`.
+   - **iOS**: Use `Shadowrocket` / `Surge` / `Stash` TUN rule forwarding target process/domain TCP `:443` (SOCKS5 or HTTP proxy) to `<HOST_IP>:8080`.
 2. **Verify Transport**: Confirm `ClientHello` TLS handshake errors appear in `mitmproxy` / `Burp` logs. If nothing appears at all, the app is either bypassing the TUN route or using raw UDP/QUIC (`Cronet` / HTTP/3 — block UDP `:443` to force TCP fallback).
 
 ---

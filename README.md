@@ -1,37 +1,58 @@
-# Awesome Mobile Reverse Engineering MCP & Agent Skills
+# MuReverse-Mobile-AI-Agent · AI 真机同屏移动逆向工作台
 
 <p align="center">
-  <strong>面向商业级 Android / iOS 逆向的 50+ 定期 HTTP 巡验 MCP 链接矩阵、9 大全链路防幻觉 Agent Skills 与零依赖本地初筛/证据工具箱</strong>
+  <strong>Android / iOS 60FPS 多机同屏群控 × 自研 Go 全协议抓包拦截内核 × 多引擎 AI 逆向 Agent 工作台（内置 15 项真机/抓包 MCP 工具、SQLite 持久化、9 大防幻觉逆向 Skills 与 50+ MCP 矩阵）</strong>
 </p>
 
 <p align="center">
   <a href="./README.md">简体中文</a> ·
   <a href="./README_EN.md">English</a> ·
-  <a href="./skills/">9 大原创逆向 Skills</a> ·
+  <a href="./mcp_servers/MuScrcpy/">MuScrcpy 桌面端 & MuProxy 源码</a> ·
+  <a href="./ios_agent/">iOS 真机驱动 (mu_ios_agent)</a> ·
+  <a href="./skills/">9 大内置逆向 Skills</a> ·
   <a href="./configs/">分场景 MCP 配置</a> ·
   <a href="./install.py">一键安装与 Doctor 自检</a> ·
-  <a href="./CHANGELOG.md">更新日志</a> ·
-  <a href="./docs/auto-re-implementation-summary.md">完整变更记录</a> ·
-  <a href="./CONTRIBUTING.md">贡献指南</a>
+  <a href="./CHANGELOG.md">更新日志</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/muyang520/awesome-mobile-re-mcp-skills/actions/workflows/validate.yml"><img src="https://github.com/muyang520/awesome-mobile-re-mcp-skills/actions/workflows/validate.yml/badge.svg" alt="Validate Skills & Configs" /></a>
-  <img src="https://img.shields.io/badge/Version-v2.3.0-2563EB?style=flat-square" alt="v2.3.0" />
-  <img src="https://img.shields.io/badge/MCP%20Repos-50%2B%20HTTP%20Audited-0F172A?style=flat-square" alt="50+ MCP repos with periodic HTTP audits" />
-  <img src="https://img.shields.io/badge/Agent%20Skills-9%20Domain%20SOPs%20%2B%20CLIs-10B981?style=flat-square" alt="9 Skills + CLIs" />
-  <a href="https://github.com/muyang520/awesome-mobile-re-mcp-skills/stargazers"><img src="https://img.shields.io/github/stars/muyang520/awesome-mobile-re-mcp-skills?style=flat-square&color=F59E0B" alt="GitHub Stars" /></a>
+  <a href="https://github.com/muyang520/MuReverse-Mobile-AI-Agent/actions/workflows/validate.yml"><img src="https://github.com/muyang520/MuReverse-Mobile-AI-Agent/actions/workflows/validate.yml/badge.svg" alt="Validate Skills & Configs" /></a>
+  <img src="https://img.shields.io/badge/Core-Rust%20%2B%20Tauri%20v2%20%2B%20Go%20%2B%20C%2FSDL2-2563EB?style=flat-square" alt="Rust + Tauri v2 + Go + C/SDL2" />
+  <img src="https://img.shields.io/badge/AI%20Agent-Claude%20%7C%20Codex%20%7C%20Gemini%20%7C%20MuAgent-7C3AED?style=flat-square" alt="Multi-Engine AI Agent" />
+  <img src="https://img.shields.io/badge/Agent%20Skills-9%20Domain%20SOPs%20%2B%2015%20Built--in%20MCP%20Tools-10B981?style=flat-square" alt="9 Skills + 15 MCP Tools" />
+  <a href="https://github.com/muyang520/MuReverse-Mobile-AI-Agent/stargazers"><img src="https://img.shields.io/github/stars/muyang520/MuReverse-Mobile-AI-Agent?style=flat-square&color=F59E0B" alt="GitHub Stars" /></a>
   <a href="./CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-Welcome-brightgreen?style=flat-square" alt="PRs Welcome" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" /></a>
 </p>
 
 <p align="center">
-  <img src="./assets/architecture.jpg" width="880" alt="Awesome Mobile RE & AI Skills v2.3 Architecture" />
+  <img src="./assets/architecture.jpg" width="880" alt="MuReverse Mobile AI Agent Architecture" />
 </p>
 
 ---
 
-## 为什么做这个仓库？
+## 核心架构：MuScrcpy v2.0 AI 真机同屏逆向工作台
+
+**MuReverse-Mobile-AI-Agent** 是面向 Android 与 iOS 商业级应用安全审计的一体化 **AI 逆向 Agent 桌面工作台**（源码位于 [`./mcp_servers/MuScrcpy/tauri_app/`](./mcp_servers/MuScrcpy/tauri_app/)），将原本割裂的「真机投屏控制 + HTTPS/SOCKS5 抓包改包 + 编码哈希拆解 + AI Agent 自动逆向推理」融合在同一原生桌面客户端中：
+
+| 核心模块 | 技术栈与实现 | 核心实战能力 |
+| :--- | :--- | :--- |
+| **1. 双平台 60FPS 原生同屏群控** | `C / SDL2` (`ios-scrcpy`) + `Objective-C` (`mu_ios_agent`) + `ADB` | 支持越狱 iOS（Rootful / Rootless / Roothide 免线 Wi-Fi & USB）与未越狱 iOS USB 同屏，以及多台 Android 真机 4K 原画 60FPS 平铺多开、键盘零延迟直通输入、3D-Touch 长按手势、主从同步群控、一键安装 APK/IPA 与越狱 iOS 一键 Frida `.ipa` 脱壳。 |
+| **2. 自研全协议抓包内核 `MuProxy`** | `Go` (`muproxy-core`) + 动态 X.509 CA + Android 7~15 系统证书注入 | 同端口智能复用 **HTTP / HTTPS MITM / HTTP2 / WebSocket RFC6455 单帧拆解 / SOCKS5 / HTTP3(QUIC) 强制降级**；内置 **9 合 1 抓包配置中心**（域名黑白名单、SSL 透传、请求屏蔽、正则重写、Map Local 本地文件/JSON、Map Remote、实时断点拦截改包、Hosts 定向、弱网限速丢包模拟、外部二级代理链、一键设本机系统代理、导出 `.har` 及 `Z` 键零残留销毁）。 |
+| **3. 多引擎 AI 逆向 Agent 工作台** | `Rust` 流式 Agent 总线 + 原生 CLI 直读 + 内置免 CLI `MuAgent` | 自动读取本机已配置的 `Claude Code`、`OpenAI Codex`、`Gemini CLI`，同时内置免装 CLI 的纯 Rust 流式 ReAct 引擎 **`MuAgent`** 与独立**多供应商中转切换中心**；支持思考强度调节（低/中/高/超高）、抓包报文与真机截图一键投喂、A/B 动态签名差分、历史逆向会话无缝 `--resume` 续聊及右侧「编码签名箱 + AI 逆向台」并排双开。 |
+| **4. 内嵌 MCP 总线 + SQLite 持久化** | `Streamable HTTP MCP` (`:18099/mcp`) + 内置 `SQLite WAL` (`rusqlite`) | 启动即自动暴露 15 项真机操控与抓包分析 MCP 工具（外部 Claude / Cursor / Antigravity 也可一键挂载），所有界面布局、真机备注、抓包规则、AI 供应商与历史对话全量存入 `~/.muscrcpy/muscrcpy.db`。 |
+
+```bash
+# 本地编译运行 MuScrcpy v2.0 (Rust + Tauri v2 桌面工作台)
+cd mcp_servers/MuScrcpy/tauri_app
+bun install
+bun run tauri dev      # 开发调试
+bun run tauri build    # 打包原生桌面客户端
+```
+
+---
+
+## 为什么做这个 AI Agent 逆向工程体系？
 
 市面上大多数逆向 MCP 清单只罗列桌面端 ELF/PE 或 CTF 工具链接。而在真实的 **Android / iOS 商业级应用安全审计**（企业加固壳、Flutter/IL2CPP/Hermes 跨端框架、JNI 动态注册、OLLVM 控制流平坦化、Frida 17 断代升级、内联 `svc` 反调试、接口 `sign` 算法还原）中，裸连大模型必踩 **四大深坑**：
 
@@ -72,6 +93,7 @@ flowchart LR
 
 ## 目录
 
+- [核心架构：MuScrcpy v2.0 AI 真机同屏逆向工作台](#核心架构muscrcpy-v20-ai-真机同屏逆向工作台)
 - [一、内置 9 大原创移动逆向 Agent Skills 与配套脚本](#一内置-9-大原创移动逆向-agent-skills-与配套脚本)
 - [二、一键安装与 `--doctor` 环境自检（Windows / macOS / Linux）](#二一键安装与---doctor-环境自检windows--macos--linux)
 - [三、开箱即用实战 Prompt 模板（MCP + Skill + 脚本联动）](#三开箱即用实战-prompt-模板mcp--skill--脚本联动)
@@ -112,8 +134,8 @@ flowchart LR
 本仓库根目录内置了零依赖跨平台安装与配置引擎 [`install.py`](./install.py)，采用 **SHA-256 校验防误删覆盖**：本地已修改的 Skills 默认拒绝覆盖；`--force` 会先创建完整备份，再逐文件原子同步，中途失败自动回滚。MCP 配置输出默认保护已有不同内容并返回退出码 `2`，仅 `--force` 允许原子覆盖；Codex `config.toml` 使用 managed block 合并，保留用户已有设置，遇到块外同名 MCP table 时拒绝写入。同时支持 **严格版环境门禁** 与 **多客户端锁版本 MCP 配置导出**：
 
 ```bash
-git clone https://github.com/muyang520/awesome-mobile-re-mcp-skills.git
-cd awesome-mobile-re-mcp-skills
+git clone https://github.com/muyang520/MuReverse-Mobile-AI-Agent.git
+cd MuReverse-Mobile-AI-Agent
 
 # 1. 严格版工具链与 MCP 协议握手自检（校验退出码、Node/Python 最低版本、真机 Frida 版本对齐与 JSON-RPC 2.0 握手）
 python install.py --doctor --profile android-re --strict --smoke-mcp
@@ -210,7 +232,7 @@ Copy-Item -Recurse -Force .\awesome-mobile-re-mcp-skills\skills\* "$HOME\.claude
 **macOS / Linux：**
 ```bash
 cp -r awesome-mobile-re-mcp-skills ~/.gemini/config/plugins/awesome-mobile-re-mcp-skills
-mkdir -p ~/.claude/skills && cp -r awesome-mobile-re-mcp-skills/skills/* ~/.claude/skills/
+mkdir -p ~/.claude/skills && cp -r MuReverse-Mobile-AI-Agent/skills/* ~/.claude/skills/
 ```
 </details>
 
@@ -352,8 +374,8 @@ mkdir -p ~/.claude/skills && cp -r awesome-mobile-re-mcp-skills/skills/* ~/.clau
 > 如果这套工具箱帮你省下了配环境和排坑的时间，欢迎点一颗 **Star ⭐** 支持持续更新！欢迎参阅 [贡献指南](./CONTRIBUTING.md) 提交 Issue 或 PR 共建。
 
 <p align="center">
-  <a href="https://star-history.com/#muyang520/awesome-mobile-re-mcp-skills&Date">
-    <img src="https://api.star-history.com/svg?repos=muyang520/awesome-mobile-re-mcp-skills&type=Date" width="680" alt="Star History Chart" />
+  <a href="https://star-history.com/#muyang520/MuReverse-Mobile-AI-Agent&Date">
+    <img src="https://api.star-history.com/svg?repos=muyang520/MuReverse-Mobile-AI-Agent&type=Date" width="680" alt="Star History Chart" />
   </a>
 </p>
 

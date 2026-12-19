@@ -125,12 +125,13 @@ is visible, stop with the device inventory instead of inventing a device, bundle
 
 ## Phase 1: Screen and Process Baseline
 
-Mount the applicable `mobile-auto-re` profile:
+Mount the applicable `mobile-auto-re` profile (either the unified built-in **`muscrcpy-mcp`** server `mcp_servers/MuScrcpy/mcp_bridge.py` / `http://127.0.0.1:18099/mcp`, or modular third-party MCPs):
 
-- Android: `mobile-mcp`, `adb`, `frida`, `mitmproxy-mcp`, `jadx-mcp-server`.
-- iOS: `mobile-mcp`, `frida`, `mitmproxy-mcp`, `ida-pro-mcp`, `lldb-mcp`.
+- **Unified Built-in Stack (Recommended for Android & Jailbroken iOS)**: `muscrcpy-mcp` (`muscrcpy_list_devices`, `muscrcpy_screen_observe`, `muscrcpy_device_act`, `muscrcpy_proxy_control`, `muscrcpy_android_cert_and_proxy`, `muscrcpy_clear_cache`, `muscrcpy_traffic_list`, `muscrcpy_traffic_detail`, `muscrcpy_traffic_diff`, `muscrcpy_ws_frames`, `muscrcpy_traffic_replay`, `muscrcpy_rewrite_rules`, `muscrcpy_frida_probe`, `muscrcpy_install_package`) + `jadx-mcp-server` (Android) or `ida-pro-mcp` / `lldb-mcp` (iOS).
+- **Modular Android Profile**: `mobile-mcp`, `adb`, `frida`, `mitmproxy-mcp`, `jadx-mcp-server`.
+- **Modular iOS Profile**: `mobile-mcp` (or `ios-re-mcp` + `mu_ios_agent:8099`), `frida`, `mitmproxy-mcp`, `ida-pro-mcp`, `lldb-mcp`.
 
-Use `mobile-mcp` to read the current accessibility tree and screenshot. Record:
+Use `muscrcpy_screen_observe` (or `mobile-mcp`) to read the current screen / foreground state and screenshot. Record:
 
 - Screenshot and accessibility summary as `screen`.
 - PID, package/bundle ID, foreground activity or app state, device serial, and process start time as `data`.
@@ -158,11 +159,12 @@ effect cannot be reversed. Never automate around a security control by guessing 
 
 ## Phase 3: Network Evidence
 
-Start with a domain/process/time filter and a small capture window. For the target endpoint capture at least three
-controlled requests:
+Start `MuProxy` (`muscrcpy_proxy_control` `action="start"`, supporting HTTPS/HTTP2 MITM, WebSocket single-frame dissection, same-port HTTP + SOCKS5, HTTP/3 `Alt-Svc` stripping, and Brotli/Protobuf decoding) or `mitmproxy-mcp` with a domain/process/time filter and a small capture window:
 
-- A and B: same action a few seconds apart.
-- C: exactly one field changed, such as `page=1` to `page=2`.
+- **Android Root Fast-Path (`MuScrcpy` / `muscrcpy-mcp`)**: Run `muscrcpy_android_cert_and_proxy` (`action="install_system_ca"` and `action="set_proxy"`) to push the `MuProxy` CA into both `/system/etc/security/cacerts` and Android 14+ `/apex/com.android.conscrypt/cacerts` (including Zygote namespace propagation) and bind the device HTTP proxy (automatically falling back to `adb reverse tcp:8080 tcp:8080` -> `127.0.0.1:8080` if host firewall blocks LAN Wi-Fi proxy). Before cold-starting apps that cache HTTP/3 QUIC `Alt-Svc` tickets (Cronet/OkHttp), run `muscrcpy_clear_cache` (`target="android_app"`, `package_name=<pkg>`) and relaunch the app so traffic immediately negotiates TCP TLS through `MuProxy`.
+- **Capture Controlled A/B/C Requests**: For the target endpoint capture at least three controlled requests:
+  - A and B: same action a few seconds apart.
+  - C: exactly one field changed, such as `page=1` to `page=2`.
 
 Export a bounded request/response set, not the entire proxy history. Append `traffic` with:
 
@@ -172,7 +174,7 @@ Export a bounded request/response set, not the entire proxy history. Append `tra
 
 ### Phase 3.5: Target Field Confirmation Gate
 
-Run `http_packet_differ.py` on the captured A/B/C requests to list all dynamic headers, cookies, query keys, and JSON fields:
+Run `http_packet_differ.py` (or `muscrcpy_traffic_diff` / AI Workbench `traffic_diff`) on the captured A/B/C requests to list all dynamic headers, static device-fingerprint headers, cookies, query keys, and JSON fields:
 
 - **If the user already named the target field(s)** (e.g., `X-Sign`, `body.payload`): lock onto those exact fields and proceed to Phase 4.
 - **If the user has NOT specified which field to reverse engineer**: present the candidate fields from `http_packet_differ.py` (with method, path, length, and encoding classification) and **ask the user to confirm which endpoint and field(s) to target** before heavy IDA/Frida analysis.

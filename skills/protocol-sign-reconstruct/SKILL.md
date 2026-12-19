@@ -16,9 +16,9 @@ Follow this **4-step Ground-Truth Test Vector Loop** strictly. **Never declare a
 
 > **Script Path Rule**: Resolve `./scripts/http_packet_differ.py` relative to this `SKILL.md` (or `skills/protocol-sign-reconstruct/scripts/http_packet_differ.py` from the repository root).
 
-## Step 1: Multi-Packet Differential Triage (`mitmproxy-mcp` / `Burp MCP`)
+## Step 1: Multi-Packet Differential Triage (`MuProxy` / `muscrcpy-mcp` / `mitmproxy-mcp` / `Burp MCP`)
 
-Run the bundled HTTP packet differ on 2–3 captured raw HTTP requests to automatically normalize case-insensitive headers (`X-Sign` == `x-sign`), flatten nested JSON fields, split `Cookie` pairs, and isolate timestamps, UUID nonces, and 128/160/256-bit hex or Base64 block-aligned signatures:
+Run the bundled HTTP packet differ on 2–3 captured raw `.http` files (such as `~/.muscrcpy_captures/cap_*/flows/flow-*.http`), or call `muscrcpy_traffic_diff` / built-in AI Workbench `traffic_inspect` + `traffic_diff` (and `muscrcpy_ws_frames` for `ws://`/`wss://` single-frame protocols), to normalize case-insensitive headers (`X-Sign` == `x-sign`), flatten nested JSON fields, split `Cookie` pairs, and isolate timestamps, UUID nonces, and 128/160/256-bit hex or Base64 block-aligned signatures:
 ```bash
 python <skill_dir>/scripts/http_packet_differ.py req1.http req2.http req3.http
 ```
@@ -30,14 +30,19 @@ Capture at least **3 controlled requests** to the same endpoint before opening a
    - Fields that change -> `timestamp` (10-digit sec vs 13-digit ms), `nonce` / `uuid`, and the target `sign`!
 2. **Request C (Change exactly 1 query/body character, e.g., `page=1` -> `page=2`)**:
    - Confirm whether query params, JSON body, or custom headers (`X-Device-Id`, `Authorization`) are included in the signature input.
-3. **Check Output Length & Encoding**:
+3. **Separate Multi-Header Device Fingerprints from Per-Request Dynamic Signatures**:
+   - Commercial apps (e.g., news feeds, short-video, e-commerce gateways) routinely attach **10–25 custom headers** simultaneously (`User-*`, `X-Nr-*`, `X-Khronos`, `X-Argus`, `X-Ladon`, `*-Millis`). Do **not** lump them together:
+     - **Static / Session Device-Fingerprint Headers** (identical across Request A & B, e.g. Base64/AES-encrypted `User-D`, `User-Appid`, `User-C`, `User-N`, `X-Device-Token`): check Base64 decode first (`MuScrcpy` Codec Toolbox or Python `base64.b64decode`) — short values are often plain Base64 UTF-8 tags (city/carrier/network code), while 16-byte-multiple blobs (`16B`/`32B`/`64B`) are encrypted device/channel IDs initialized once at startup.
+     - **Per-Request Timing / Trace / Signature Headers** (changing on every request between Request A & B, e.g. `Add-To-Queue-Millis`, `Data4-Sent-Millis`, `X-Nr-Trace-Id`, `X-Sign`, `X-Gorgon`): inspect internal delimiters (`<unix_ms>_<seq_or_rand>_<base64_device_tag>`) before assuming opaque cryptography, then isolate true cryptographic MAC/cipher headers.
+4. **Check Output Length, Compression & Wire Encoding**:
    - `32` hex chars (`16` bytes) -> MD5, HMAC-MD5, or AES-128 block.
    - `40` hex chars (`20` bytes) -> SHA-1 / HMAC-SHA1.
    - `64` hex chars (`32` bytes) -> SHA-256 / HMAC-SHA256 / SM3.
    - Base64 (`=` padding or URL-safe `-_`) -> check decoded byte length (`len(raw)` multiple of 16 => block cipher AES/SM4 CBC/ECB; `12 + N + 16` => AES-GCM `[nonce || ciphertext || tag]`).
-4. **Target Field Confirmation Gate**:
+   - Binary / Compressed Bodies (`Content-Encoding: br` / `gzip` / `zstd`, or `application/x-protobuf` / `application/grpc` / binary WebSocket frames): decode transport compression first (`MuProxy` automatically decompresses `gzip`/`deflate`/`br` and renders raw Protobuf wire varint/length-delimited fields) before analyzing payload encryption.
+5. **Target Field Confirmation Gate**:
    - If the user already specified which header/body field(s) to reverse engineer, proceed directly to Step 2 with those fields.
-   - Otherwise, present the dynamic/encrypted candidate table from `http_packet_differ.py` and **ask the user to confirm which field(s) to target** before diving into decompilation.
+   - Otherwise, present the classified table (static device-fingerprint headers vs per-request dynamic/signature candidates) and **ask the user to confirm which field(s) to target** before diving into decompilation.
 
 ---
 

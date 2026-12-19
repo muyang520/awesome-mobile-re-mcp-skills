@@ -229,10 +229,40 @@ class FleetManager:
             return resp["json"]
         return None
 
+    def _auto_connect_adb_mdns(self, adb, already_connected):
+        """Auto-discover LAN wireless Android devices via `adb mdns services` (survives router DHCP IP changes)."""
+        mdns = _run_cmd([adb, "mdns", "services"], timeout=2)
+        if not mdns["ok"]:
+            return
+        for raw in mdns["stdout"].splitlines():
+            m = re.search(r"(\d+\.\d+\.\d+\.\d+):(\d+)", raw)
+            if not m:
+                continue
+            ip, port_s = m.group(1), m.group(2)
+            ep = f"{ip}:{port_s}"
+            if ep in already_connected or "_adb._tcp" not in raw:
+                continue
+            try:
+                with socket.create_connection((ip, int(port_s)), timeout=0.6):
+                    pass
+            except OSError:
+                continue
+            _run_cmd([adb, "connect", ep], timeout=3)
+
     def _discover_android_devices(self):
         adb = shutil.which("adb")
         if not adb:
             return []
+        res = _run_cmd([adb, "devices", "-l"], timeout=5)
+        if not res["ok"]:
+            return []
+        existing = set()
+        for raw in res["stdout"].splitlines()[1:]:
+            parts = raw.strip().split()
+            if len(parts) >= 2 and parts[1] == "device":
+                existing.add(parts[0])
+        # Discover LAN wireless Android phones via mDNS even when DHCP changed their IP
+        self._auto_connect_adb_mdns(adb, existing)
         res = _run_cmd([adb, "devices", "-l"], timeout=5)
         if not res["ok"]:
             return []
@@ -607,8 +637,16 @@ class FleetManager:
         adb = shutil.which("adb")
         if not adb:
             return {"ok": False, "error": "adb not found in PATH"}
-        target = f"{ip.strip()}:{int(port)}"
-        res = _run_cmd([adb, "connect", target], timeout=8)
+        host = ip.strip()
+        port_i = int(port)
+        target = f"{host}:{port_i}"
+        # Fast TCP reachability probe so dead/offline IPs fail cleanly in 2s instead of hanging adb for 75s
+        try:
+            with socket.create_connection((host, port_i), timeout=2.0):
+                pass
+        except OSError as exc:
+            return {"ok": False, "error": f"无法连接 {target}（请确认手机与电脑同 Wi-Fi 且已开启无线 ADB 调试）: {exc}"}
+        res = _run_cmd([adb, "connect", target], timeout=6)
         out = (res["stdout"] + " " + res["stderr"]).strip()
         if not res["ok"] or ("connected" not in out.lower() and "already" not in out.lower()):
             return {"ok": False, "error": out or f"adb connect {target} failed"}
@@ -856,7 +894,16 @@ class FleetManager:
             if act == "key":
                 return self.ios_api_post(device, "/key", {"key": str(event.get("key", "")), "modifiers": list(event.get("modifiers") or [])})
             if act == "press":
-                return self.ios_api_post(device, "/press", {"key": str(event.get("key", "home"))})
+                k = str(event.get("key", "home")).strip().lower()
+                if k == "wake":
+                    return self.ios_api_post(device, "/wake", {})
+                if k == "back":
+                    return self.ios_api_post(
+                        device,
+                        "/swipe",
+                        {"x1": round(0.02 * sw, 1), "y1": round(0.5 * sh, 1), "x2": round(0.65 * sw, 1), "y2": round(0.5 * sh, 1), "duration": 0.25, "steps": 10},
+                    )
+                return self.ios_api_post(device, "/press", {"key": k})
             if act == "launch":
                 return self.ios_api_post(device, "/launch", {"bundle_id": str(event.get("bundle_id", ""))})
             if act == "wake":
@@ -931,6 +978,24 @@ class FleetManager:
             r = _run_cmd([adb, "-s", device["serial"], "install", "-r", pkg_path], timeout=120)
             combined = f"{r['stdout']}\n{r['stderr']}".strip()
             ok = r["ok"] and ("Success" in r["stdout"]) and ("Failure" not in combined)
+            if not ok and "INSTALL_FAILED_USER_RESTRICTED" in combined:
+                # Xiaomi MIUI / HyperOS / ColorOS often blocks unattended `adb install`; auto-fallback to root `pm install` if rooted!
+                su_chk = _run_cmd([adb, "-s", device["serial"], "shell", "su -c id"], timeout=6)
+                if su_chk["ok"] and "uid=0" in (su_chk.get("stdout") or ""):
+                    rtmp = "/data/local/tmp/_muscrcpy_install.apk"
+                    p_res = _run_cmd([adb, "-s", device["serial"], "push", pkg_path, rtmp], timeout=60)
+                    if p_res["ok"]:
+                        pm_res = _run_cmd(
+                            [adb, "-s", device["serial"], "shell", f"su -c 'pm install -r -g {rtmp}; rm -f {rtmp}'"],
+                            timeout=90,
+                        )
+                        pm_comb = f"{pm_res['stdout']}\n{pm_res['stderr']}".strip()
+                        if pm_res["ok"] and "Success" in pm_res["stdout"] and "Failure" not in pm_comb:
+                            return {"ok": True, "stdout": pm_res["stdout"], "via_root_pm": True, "error": ""}
+                combined = (
+                    f"手机系统拦截了静默安装 (INSTALL_FAILED_USER_RESTRICTED)：请亮屏并在手机弹窗点击「继续安装」，"
+                    f"或在「开发者选项」开启「USB 安装」。\n{combined}"
+                )
             return {"ok": ok, "stdout": r["stdout"], "error": "" if ok else (combined or "adb install 失败")}
 
         if ext != ".ipa":

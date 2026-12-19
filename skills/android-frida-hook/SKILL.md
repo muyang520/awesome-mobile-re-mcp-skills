@@ -104,10 +104,14 @@ Java.perform(() => {
 
 ---
 
-## Rule 4: Authorized Network & Proxy/VPN Detection Triage
+## Rule 4: Authorized Network, Android 14+ System CA & Proxy/VPN Detection Triage
 
-When an Android app shows `"Network Error"` only while MITM proxy or VPN is active, check these 3 layers in order before assuming custom native TLS:
+When an Android app shows `"Network Error"` or **0 captured flows** while a MITM proxy is active, check host routing and Android 14+ system trust first, then inspect the 3 app-side layers in order:
 
+0. **Host Firewall, Android 14+ APEX System CA & Cached QUIC (`MuProxy` / `muscrcpy-mcp` Baseline)**:
+   - **Android 14+ Conscrypt APEX Store**: Apps targeting API 24+ ignore user-installed CAs by default, and Android 14+ reads system CAs from `/apex/com.android.conscrypt/cacerts` (not only `/system/etc/security/cacerts`). On rooted test devices, use `MuScrcpy` 1-click System CA (`muscrcpy_android_cert_and_proxy` `action="install_system_ca"`), which bind-mounts a `tmpfs` with merged system certs + `<subject_hash_old>.0` into both paths and propagates into Zygote + running app mount namespaces via `nsenter -t <pid> -m`.
+   - **Host Firewall Blocking LAN Proxy (`adb reverse` Bypass)**: If macOS/Windows firewall drops incoming LAN connections from `<Phone_IP>` to `<Host_IP>:8080`, route the proxy over ADB loopback (`adb reverse tcp:8080 tcp:8080` + `settings put global http_proxy 127.0.0.1:8080` — handled automatically by `MuScrcpy`).
+   - **Cached HTTP/3 QUIC `Alt-Svc` Sessions**: Apps using Cronet/OkHttp cache `Alt-Svc: h3=":443"` on disk and continue sending UDP QUIC (bypassing HTTP/TCP proxy). Run `muscrcpy_clear_cache` (`target="android_app"`, `package_name=<pkg>`) and cold-restart the app while `MuProxy` strips `Alt-Svc` headers.
 1. **Proxy / VPN Environment Checks**:
    - `System.getProperty("http.proxyHost")` / `"http.proxyPort"` -> return `null` / `""`.
    - `NetworkInterface.getName()` -> inspect callers checking `"tun0"`, `"ppp0"`, or `"wlan0"` VPN flags.
@@ -123,4 +127,4 @@ When an Android app shows `"Network Error"` only while MITM proxy or VPN is acti
 
 ## Verification Steps
 1. If `jadx-ai-mcp` is available, search string constants (`"sha256/"`, `"X-Sign"`, `System.loadLibrary`) **before** writing hooks so class and method signatures are exact.
-2. Run `frida -U -f <package> -l hook.js` (spawn mode) for early initialization (`JNI_OnLoad`, `CertificatePinner` builder), or `-F` (attach foreground) for post-login UI actions to avoid startup anti-Frida sweeps.
+2. Run `frida -U -f <package> -l hook.js` (or `frida -D <adb_serial> -f <package> -l hook.js` when multiple USB / Wi-Fi ADB `ip:5555` devices are attached — note that Wi-Fi ADB forwards Frida natively via the ADB serial without requiring `-H ip:27042`) in spawn mode for early initialization (`JNI_OnLoad`, `CertificatePinner` builder), or `-F` (attach foreground) for post-login UI actions to avoid startup anti-Frida sweeps.

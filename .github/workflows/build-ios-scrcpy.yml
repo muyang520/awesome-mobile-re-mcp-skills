@@ -10,7 +10,7 @@ on:
   pull_request:
     paths:
       - "mcp_servers/MuScrcpy/ios_scrcpy_native/**"
-      - "mcp_servers/MuScrcpy/ios_scrcpy/**"
+      - "mcp_servers/MuScrcpy/muproxy_core/**"
       - "mcp_servers/MuScrcpy/package_standalone.py"
 
 permissions:
@@ -82,6 +82,9 @@ jobs:
           fi
           # Verify standalone dist folder works with clean PATH (no /ucrt64/bin leak, catches dynamic LoadLibrary("SDL3.dll"))
           env -i PATH="$PWD/dist/ios-scrcpy-windows-x64:/c/Windows/System32:/c/Windows" SYSTEMROOT="C:\\Windows" SDL_VIDEODRIVER=dummy ./dist/ios-scrcpy-windows-x64/ios-scrcpy.exe --self-test --agent-url http://127.0.0.1:8099
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -123,6 +126,9 @@ jobs:
             python3.9 python3.9-dev python3.9-venv libpython3.9 \
             libsdl2-dev libavcodec-dev libavutil-dev \
             libgl1 libegl1 libxkbcommon-x11-0 libxcb-cursor0 libdbus-1-3 libfontconfig1
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
       - name: Build native C ios-scrcpy & collect portable multimedia libs
         run: |
           cd mcp_servers/MuScrcpy/ios_scrcpy_native
@@ -220,20 +226,32 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
-      - name: Build macOS IosScrcpy.app (Universal arm64+x86_64, native Apple GPU)
+      - name: Build unified macOS ios-scrcpy (SDL2 + VideoToolbox + CoreMediaIO, zero FFmpeg)
         run: |
-          cd mcp_servers/MuScrcpy/ios_scrcpy
-          ./build.sh
-          codesign --verify --deep --strict build/IosScrcpy.app
-          ./build/IosScrcpy.app/Contents/MacOS/IosScrcpy --self-test
+          brew install sdl2 cmake
+          cd mcp_servers/MuScrcpy/ios_scrcpy_native
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release
+          SDL_VIDEODRIVER=dummy ./build/ios-scrcpy --self-test
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Package zero-Python standalone MuScrcpy.app + ZIP (no DMG)
+      - name: Package zero-Python standalone MuScrcpy.app + ZIP (bundled @loader_path libSDL2)
         run: |
           python3 -m pip install --upgrade pip pyinstaller PySide6
           python3 mcp_servers/MuScrcpy/package_standalone.py --zip
           codesign --verify --deep --strict "mcp_servers/MuScrcpy/dist/MuScrcpy.app"
+          BUNDLED_IOS=$(find "mcp_servers/MuScrcpy/dist/MuScrcpy.app" -name ios-scrcpy -type f | head -n 1)
+          test -n "$BUNDLED_IOS"
+          otool -L "$BUNDLED_IOS"
+          if otool -L "$BUNDLED_IOS" | grep -qE '/opt/homebrew|/usr/local'; then
+            echo "ERROR: bundled ios-scrcpy still links external Homebrew dylibs!"
+            exit 1
+          fi
+          SDL_VIDEODRIVER=dummy "$BUNDLED_IOS" --self-test
           QT_QPA_PLATFORM=offscreen "./mcp_servers/MuScrcpy/dist/MuScrcpy.app/Contents/MacOS/MuScrcpy" --check --json
       - uses: actions/upload-artifact@v4
         with:

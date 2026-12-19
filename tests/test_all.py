@@ -1946,13 +1946,10 @@ class TestRepositoryV22(unittest.TestCase):
         import urllib.request
 
         mcp_dir = os.path.join(REPO_ROOT, "mcp_servers", "MuScrcpy")
-        scrcpy_dir = os.path.join(mcp_dir, "ios_scrcpy")
+        self.assertFalse(os.path.exists(os.path.join(mcp_dir, "ios_scrcpy")), "Legacy ios_scrcpy/ should be removed")
         for rel in (
             "live_viewer.py",
             "ios_scrcpy.py",
-            os.path.join("ios_scrcpy", "IosScrcpy.m"),
-            os.path.join("ios_scrcpy", "Info.plist"),
-            os.path.join("ios_scrcpy", "build.sh"),
             os.path.join("ios_scrcpy_native", "CMakeLists.txt"),
             os.path.join("ios_scrcpy_native", "build.sh"),
             os.path.join("ios_scrcpy_native", "build.ps1"),
@@ -1962,15 +1959,11 @@ class TestRepositoryV22(unittest.TestCase):
             os.path.join("ios_scrcpy_native", "src", "net.c"),
             os.path.join("ios_scrcpy_native", "src", "video.h"),
             os.path.join("ios_scrcpy_native", "src", "video.c"),
+            os.path.join("ios_scrcpy_native", "src", "video_mac.m"),
             os.path.join("ios_scrcpy_native", "src", "input_queue.h"),
             os.path.join("ios_scrcpy_native", "src", "input_queue.c"),
         ):
             self.assertTrue(os.path.isfile(os.path.join(mcp_dir, rel)), f"Missing mirror artifact: {rel}")
-
-        with open(os.path.join(scrcpy_dir, "Info.plist"), "rb") as pf:
-            plist_obj = plistlib.load(pf)
-        self.assertEqual(plist_obj.get("CFBundleIdentifier"), "com.muyang.iosscrcpy")
-        self.assertTrue(bool(plist_obj.get("NSCameraUsageDescription")))
 
         # Mock ios-re-agent v1.2.0 with Wi-Fi X-Auth-Token enforcement, IRH2 H.264 stream, MJPEG stream, /key, /type, and JPEG->PNG fallback
         fake_png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
@@ -2278,30 +2271,26 @@ class TestRepositoryV22(unittest.TestCase):
                     urllib.request.urlopen(req, timeout=5)
                 self.assertEqual(ctx.exception.code, 400)
 
-            # 2. Verify ios_scrcpy.py argument builder and (on macOS) compiled native self-test
+            # 2. Verify unified ios_scrcpy.py argument builder (H.264 stream + macOS unjailbroken --usb-watch)
             sc_spec = importlib.util.spec_from_file_location(
                 "ios_scrcpy_under_test", os.path.join(mcp_dir, "ios_scrcpy.py")
             )
             sc_mod = importlib.util.module_from_spec(sc_spec)
             sc_spec.loader.exec_module(sc_mod)
 
-            built_args = sc_mod.build_app_args(
-                agent_url=agent_url,
+            watch_args = sc_mod.build_native_args(
+                usb_watch=True,
                 device_name="iPhone13P",
-                mode="usb60",
                 always_on_top=True,
                 invert_scroll=True,
                 max_height=760,
             )
             self.assertEqual(
-                built_args,
+                watch_args,
                 [
-                    "--agent-url",
-                    agent_url,
-                    "--mode",
-                    "usb60",
                     "--max-height",
                     "760",
+                    "--usb-watch",
                     "--device-name",
                     "iPhone13P",
                     "--always-on-top",
@@ -2309,40 +2298,12 @@ class TestRepositoryV22(unittest.TestCase):
                 ],
             )
 
-            if platform.system() == "Darwin" and shutil.which("clang"):
-                proc = subprocess.run(
-                    [
-                        sys.executable,
-                        os.path.join(mcp_dir, "ios_scrcpy.py"),
-                        "--check",
-                        "--agent-url",
-                        agent_url,
-                        "--token",
-                        expected_token,
-                        "--json",
-                    ],
-                    capture_output=True,
-                    text=True,
-                    timeout=30,
-                )
-                self.assertEqual(proc.returncode, 0, f"ios_scrcpy --check failed: {proc.stdout}\n{proc.stderr}")
-                check_res = json.loads(proc.stdout)
-                self.assertTrue(check_res.get("ok"))
-                self.assertEqual(check_res.get("coord_math"), "pass")
-                self.assertEqual(check_res.get("rotation_math"), "pass")
-                self.assertEqual(check_res.get("keyboard_ime"), "enabled")
-                self.assertEqual(check_res.get("h264_native_decoder"), "AVSampleBufferDisplayLayer")
-                self.assertTrue(check_res.get("agent_ok"))
-                self.assertEqual(check_res.get("agent_version"), "1.2.0")
-
-            # 3. Verify cross-platform native C11+SDL2+FFmpeg binary (--engine native --check) when built/buildable
+            # 3. Verify unified native `ios-scrcpy` binary (--check) when built/buildable
             if sc_mod.find_native_binary():
                 nproc = subprocess.run(
                     [
                         sys.executable,
                         os.path.join(mcp_dir, "ios_scrcpy.py"),
-                        "--engine",
-                        "native",
                         "--check",
                         "--agent-url",
                         agent_url,
@@ -2354,11 +2315,12 @@ class TestRepositoryV22(unittest.TestCase):
                     text=True,
                     timeout=30,
                 )
-                self.assertEqual(nproc.returncode, 0, f"ios_scrcpy --engine native --check failed: {nproc.stdout}\n{nproc.stderr}")
+                self.assertEqual(nproc.returncode, 0, f"ios_scrcpy --check failed: {nproc.stdout}\n{nproc.stderr}")
                 nres = json.loads(nproc.stdout)
                 self.assertTrue(nres.get("ok"))
-                self.assertEqual(nres.get("engine"), "sdl2_ffmpeg")
-                self.assertTrue(nres.get("ffmpeg_h264"))
+                expected_engine = "sdl2_videotoolbox" if platform.system() == "Darwin" else "sdl2_ffmpeg"
+                self.assertEqual(nres.get("engine"), expected_engine)
+                self.assertEqual(bool(nres.get("usb_watch_supported")), platform.system() == "Darwin")
                 self.assertTrue(nres.get("usbmux_direct"))
                 self.assertEqual(nres.get("rotation_math"), "pass")
                 self.assertEqual(nres.get("coord_math"), "pass")
@@ -2642,6 +2604,1187 @@ class TestRepositoryV22(unittest.TestCase):
         if gui_res.get("qt_binding"):
             self.assertEqual(gui_proc.returncode, 0)
             self.assertTrue(gui_res["ok"])
+            self.assertEqual(gui_res.get("ai_workbench_tools"), 10)
+            self.assertEqual(gui_res.get("ai_bundled_skills"), 9)
+
+    def test_21_ai_re_workbench_agent_and_ui(self):
+        import hashlib
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        mcp_dir = os.path.join(REPO_ROOT, "mcp_servers", "MuScrcpy")
+        if mcp_dir not in sys.path:
+            sys.path.insert(0, mcp_dir)
+        import ai_workbench_ui  # noqa: E402
+        import fleet  # noqa: E402
+        import mobile_scrcpy_gui as gui_mod  # noqa: E402
+        import re_agent  # noqa: E402
+
+        # 1. CC-Switch multi-provider store, v1 migration, CRUD, presets & secret redaction
+        with tempfile.TemporaryDirectory() as td:
+            v1_file = os.path.join(td, "v1_cfg.json")
+            with open(v1_file, "w", encoding="utf-8") as fh:
+                json.dump({"preset": "deepseek", "provider": "openai_compat", "model": "deepseek-chat", "api_key": "sk-v1-legacy-9999"}, fh)
+            migrated_store = re_agent.load_ai_store(path=v1_file)
+            self.assertEqual(migrated_store["version"], 2)
+            self.assertEqual(len(migrated_store["providers"]), 1)
+            self.assertEqual(re_agent.load_ai_config(path=v1_file)["api_key"], "sk-v1-legacy-9999")
+
+            cfg_file = os.path.join(td, "ai_cfg.json")
+            saved = re_agent.save_ai_config(
+                {"preset": "deepseek", "provider": "openai_compat", "model": "deepseek-chat", "api_key": "sk-test-secret-123456"},
+                path=cfg_file,
+            )
+            loaded = re_agent.load_ai_config(path=cfg_file)
+            self.assertEqual(loaded["model"], "deepseek-chat")
+            self.assertEqual(loaded["api_key"], "sk-test-secret-123456")
+            self.assertEqual(saved["provider"], "openai_compat")
+            self.assertGreaterEqual(len(re_agent.PROVIDER_PRESETS), 14)
+
+            p_new = re_agent.create_provider_from_preset("siliconflow", custom_name="硅基主力")
+            p_new["api_key"] = "sk-sf-test"
+            st1 = re_agent.upsert_provider(p_new, make_active=True, path=cfg_file)
+            self.assertEqual(st1["active_id"], p_new["id"])
+            st2, dup = re_agent.duplicate_provider(p_new["id"], path=cfg_file)
+            self.assertIsNotNone(dup)
+            self.assertIn("副本", dup["name"])
+            st3 = re_agent.set_active_provider(dup["id"], path=cfg_file)
+            self.assertEqual(st3["active_id"], dup["id"])
+            st4 = re_agent.delete_provider(dup["id"], path=cfg_file)
+            self.assertNotEqual(st4["active_id"], dup["id"])
+
+            redacted = re_agent.redact_secrets("Auth failed for sk-test-secret-123456!", ["sk-test-secret-123456"])
+            self.assertNotIn("sk-test-secret-123456", redacted)
+            self.assertIn("***", redacted)
+
+            skills = re_agent.list_available_skills()
+            self.assertEqual(len(skills), 9)
+            self.assertIn("protocol-sign-reconstruct", skills)
+            self.assertIn("ios-macho-re", skills)
+            sk_txt = re_agent.read_skill_content("protocol-sign-reconstruct")
+            self.assertTrue(sk_txt and len(sk_txt) > 200)
+
+            # 2. Traffic inspect & diff on real MitmCaptureManager flows.jsonl + raw_http_path schema
+            ev_log = []
+            fm = fleet.FleetManager()
+            tb = re_agent.REToolbox(fm, lambda: None, os.path.join(td, "tb_sess"), ev_log.append)
+            cap_dir = os.path.join(tb.session_dir, "capture")
+            flows_dir = os.path.join(cap_dir, "flows")
+            os.makedirs(flows_dir, exist_ok=True)
+            raw1 = os.path.join(flows_dir, "flow-000001.http")
+            raw2 = os.path.join(flows_dir, "flow-000002.http")
+            with open(raw1, "wb") as fh:
+                fh.write(b'POST /v1/feed?app_id=1001&ts=1700000001 HTTP/1.1\r\nHost: api.demo.test\r\n\r\n{"page":1,"nonce":"n1"}')
+            with open(raw2, "wb") as fh:
+                fh.write(b'POST /v1/feed?app_id=1001&ts=1700000009 HTTP/1.1\r\nHost: api.demo.test\r\n\r\n{"page":1,"nonce":"n2"}')
+            cap_path = os.path.join(cap_dir, "flows.jsonl")
+            with open(cap_path, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({
+                    "flow_id": "flow-000001",
+                    "method": "POST",
+                    "host": "api.demo.test",
+                    "path": "/v1/feed",
+                    "full_path": "/v1/feed?app_id=1001&ts=1700000001",
+                    "status_code": 200,
+                    "request_headers": {"X-Sign": "aaa111", "User-Agent": "DemoApp/1.0"},
+                    "raw_http_path": raw1,
+                }) + "\n")
+                fh.write(json.dumps({
+                    "flow_id": "flow-000002",
+                    "method": "POST",
+                    "host": "api.demo.test",
+                    "path": "/v1/feed",
+                    "full_path": "/v1/feed?app_id=1001&ts=1700000009",
+                    "status_code": 200,
+                    "request_headers": {"X-Sign": "bbb222", "User-Agent": "DemoApp/1.0"},
+                    "raw_http_path": raw2,
+                }) + "\n")
+            insp = tb.execute("traffic_inspect", {"host": "api.demo.test"})
+            self.assertTrue(insp["ok"])
+            self.assertEqual(insp["matched_count"], 2)
+            diff = tb.execute("traffic_diff", {"index_a": 0, "index_b": 1})
+            self.assertTrue(diff["ok"])
+            changed_names = {c["field"] for c in diff["changing_fields"]}
+            self.assertIn("header:X-Sign", changed_names)
+            self.assertIn("query:ts", changed_names)
+            self.assertIn("json:nonce", changed_names)
+            self.assertGreaterEqual(diff["static_field_count"], 2)
+            tb.cleanup()
+            fm.cleanup()
+
+            # 3. Mock multi-protocol LLM server (OpenAI-compat + Anthropic + Gemini) + Mock iOS agent
+            expected_sig = hashlib.md5(b"demo_payload_1700000001").hexdigest()
+            import struct as _st
+            import zlib as _zl
+
+            def _png_chunk(ctype, data):
+                return _st.pack("!I", len(data)) + ctype + data + _st.pack("!I", _zl.crc32(ctype + data) & 0xFFFFFFFF)
+
+            _w, _h = 64, 64
+            _raw_rows = b"".join(
+                b"\x00" + b"".join(bytes([(x * 7 + y) % 256, (y * 11 + x) % 256, ((x ^ y) * 5) % 256]) for x in range(_w))
+                for y in range(_h)
+            )
+            padded_png = (
+                b"\x89PNG\r\n\x1a\n"
+                + _png_chunk(b"IHDR", _st.pack("!IIBBBBB", _w, _h, 8, 2, 0, 0, 0))
+                + _png_chunk(b"IDAT", _zl.compress(_raw_rows))
+                + _png_chunk(b"IEND", b"")
+            )
+            turn_counter = {"n": 0, "oai_saw_image_fallback": False, "taps": []}
+
+            class _MockHandler(BaseHTTPRequestHandler):
+                def log_message(self, *_a):
+                    pass
+
+                def do_GET(self):
+                    if self.path.startswith("/v1beta/models"):
+                        assert self.headers.get("x-goog-api-key") == "gem-key"
+                        self._send_json(200, {"models": [{"name": "models/gemini-2.5-pro"}, {"name": "models/gemini-2.5-flash"}]})
+                        return
+                    if self.path == "/v1/models":
+                        if self.headers.get("x-api-key") == "ant-key":
+                            assert self.headers.get("anthropic-version") == "2023-06-01"
+                            self._send_json(200, {"data": [{"id": "claude-sonnet-4-20250514"}]})
+                            return
+                        # OpenAI / NewAPI mock with non-chat filtering
+                        self._send_json(200, {
+                            "data": [
+                                {"id": "deepseek-chat", "supported_endpoint_types": ["openai"]},
+                                {"id": "gpt-4o", "supported_endpoint_types": ["openai"]},
+                                {"id": "dall-e-3", "supported_endpoint_types": ["image-generation"]},
+                                {"id": "text-embedding-3-large", "supported_endpoint_types": ["embeddings"]},
+                            ]
+                        })
+                        return
+                    if self.path.startswith("/frontmost"):
+                        raw = json.dumps({
+                            "frontmost_bundle_id": "com.demo.retarget",
+                            "screen": {"width": 390, "height": 844},
+                        }).encode("utf-8")
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.end_headers()
+                        self.wfile.write(raw)
+                        return
+                    if self.path.startswith("/screenshot"):
+                        self.send_response(200)
+                        self.send_header("Content-Type", "image/png")
+                        self.end_headers()
+                        self.wfile.write(padded_png)
+                        return
+                    self.send_response(404)
+                    self.end_headers()
+
+                def do_POST(self):
+                    length = int(self.headers.get("Content-Length", "0") or 0)
+                    body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
+
+                    if self.path == "/tap":
+                        turn_counter["taps"].append(body)
+                        self._send_json(200, {"ok": True})
+                        return
+
+                    # Anthropic mock
+                    if self.path.endswith("/v1/messages"):
+                        assert self.headers.get("x-api-key") == "ant-key"
+                        resp = {
+                            "content": [
+                                {"type": "text", "text": "Anthropic OK"},
+                                {"type": "tool_use", "id": "tu_1", "name": "load_skill", "input": {"skill_name": "ios-macho-re"}},
+                            ]
+                        }
+                        self._send_json(200, resp)
+                        return
+
+                    # Gemini mock
+                    if ":generateContent" in self.path:
+                        assert "key=gem-key" in self.path
+                        resp = {
+                            "candidates": [{
+                                "content": {
+                                    "parts": [
+                                        {"text": "Gemini OK"},
+                                        {"functionCall": {"name": "device_observe", "args": {"note": "check"}}},
+                                    ]
+                                }
+                            }]
+                        }
+                        self._send_json(200, resp)
+                        return
+
+                    # OpenAI-compat mock with vision-rejection fallback + full 4-turn RE loop
+                    if self.path.endswith("/chat/completions"):
+                        msgs = body.get("messages") or []
+                        has_img = any(
+                            isinstance(m.get("content"), list)
+                            and any(p.get("type") == "image_url" for p in m["content"])
+                            for m in msgs
+                        )
+                        if has_img and not turn_counter["oai_saw_image_fallback"]:
+                            turn_counter["oai_saw_image_fallback"] = True
+                            self._send_json(400, {"error": {"message": "image_url is not supported by this text model"}})
+                            return
+
+                        turn_counter["n"] += 1
+                        t = turn_counter["n"]
+                        if t == 1:
+                            msg = {
+                                "content": "先观察真机当前画面并点击登录按钮。",
+                                "tool_calls": [
+                                    {
+                                        "id": "c1",
+                                        "type": "function",
+                                        "function": {"name": "device_observe", "arguments": json.dumps({"note": "初始页面"})},
+                                    },
+                                    {
+                                        "id": "c1b",
+                                        "type": "function",
+                                        "function": {"name": "device_act", "arguments": json.dumps({"action": "tap", "x": 195, "y": 422, "wait_after": 0})},
+                                    },
+                                ],
+                            }
+                        elif t == 2:
+                            msg = {
+                                "content": "检测到登录页，暂停请人工输入验证码。",
+                                "tool_calls": [{
+                                    "id": "c2",
+                                    "type": "function",
+                                    "function": {"name": "ask_human_checkpoint", "arguments": json.dumps({"reason": "请完成短信登录"})},
+                                }],
+                            }
+                        elif t == 3:
+                            bad_code = "print('wrong_sig')"
+                            good_code = "import hashlib\nprint(hashlib.md5(b'demo_payload_1700000001').hexdigest())\n"
+                            msg = {
+                                "content": "开始验证算法 1:1 对齐并写入证据链。",
+                                "tool_calls": [
+                                    {
+                                        "id": "c3a",
+                                        "type": "function",
+                                        "function": {
+                                            "name": "run_python_verify",
+                                            "arguments": json.dumps({"label": "初版失败样本", "code": bad_code, "expected": expected_sig}),
+                                        },
+                                    },
+                                    {
+                                        "id": "c3b",
+                                        "type": "function",
+                                        "function": {
+                                            "name": "run_python_verify",
+                                            "arguments": json.dumps({"label": "X-Sign MD5 1:1", "code": good_code, "expected": expected_sig}),
+                                        },
+                                    },
+                                    {
+                                        "id": "c3c",
+                                        "type": "function",
+                                        "function": {
+                                            "name": "record_evidence",
+                                            "arguments": json.dumps({
+                                                "category": "algorithm",
+                                                "title": "X-Sign 明文入参已确认",
+                                                "detail": "MD5('demo_payload_' + ts)",
+                                            }),
+                                        },
+                                    },
+                                ],
+                            }
+                        else:
+                            msg = {"content": "已完成 1:1 校验，X-Sign 还原脚本验证通过！"}
+                        self._send_json(200, {"choices": [{"message": msg}]})
+                        return
+
+                    self.send_response(404)
+                    self.end_headers()
+
+                def _send_json(self, code, obj):
+                    raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+                    self.send_response(code)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(raw)
+
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), _MockHandler)
+            port = srv.server_address[1]
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            base_url = f"http://127.0.0.1:{port}"
+            try:
+                # Direct protocol checks for Anthropic & Gemini adapters + CC-Switch fetch_models & speedtest
+                fm_oai = re_agent.fetch_models({
+                    "provider": "openai_compat",
+                    "base_url": f"{base_url}/anthropic",  # tests compat-suffix stripping -> /v1/models
+                    "api_key": "sk-mock",
+                })
+                self.assertTrue(fm_oai["ok"], fm_oai)
+                self.assertEqual(fm_oai["models"], ["deepseek-chat", "gpt-4o"])  # image-generation & embeddings filtered out
+
+                fm_ant = re_agent.fetch_models({
+                    "provider": "anthropic",
+                    "base_url": base_url,
+                    "api_key": "ant-key",
+                })
+                self.assertTrue(fm_ant["ok"], fm_ant)
+                self.assertEqual(fm_ant["models"], ["claude-sonnet-4-20250514"])
+
+                fm_gem = re_agent.fetch_models({
+                    "provider": "gemini",
+                    "base_url": base_url,
+                    "api_key": "gem-key",
+                })
+                self.assertTrue(fm_gem["ok"], fm_gem)
+                self.assertEqual(fm_gem["models"], ["gemini-2.5-flash", "gemini-2.5-pro"])
+
+                sp_res = re_agent.speedtest_endpoints([f"{base_url}/frontmost", "http://127.0.0.1:1"])
+                self.assertEqual(len(sp_res), 2)
+                self.assertTrue(sp_res[0]["ok"])
+                self.assertIsNotNone(sp_res[0]["latency_ms"])
+                self.assertFalse(sp_res[1]["ok"])
+
+                ant_res = re_agent.call_llm(
+                    {"provider": "anthropic", "base_url": base_url, "api_key": "ant-key", "model": "claude-test"},
+                    "sys",
+                    [{"role": "user", "text": "hi"}],
+                )
+                self.assertEqual(ant_res["text"], "Anthropic OK")
+                self.assertEqual(ant_res["tool_calls"][0]["name"], "load_skill")
+
+                gem_res = re_agent.call_llm(
+                    {"provider": "gemini", "base_url": base_url, "api_key": "gem-key", "model": "gemini-test"},
+                    "sys",
+                    [{"role": "user", "text": "hi"}],
+                )
+                self.assertEqual(gem_res["text"], "Gemini OK")
+                self.assertEqual(gem_res["tool_calls"][0]["name"], "device_observe")
+
+                # Full closed-loop ReverseAgentSession test
+                fm2 = fleet.FleetManager()
+                mock_dev = {
+                    "id": "wifi-mock-ios",
+                    "platform": "ios",
+                    "name": "iPhone 13 Pro",
+                    "model": "iPhone14,2",
+                    "os_version": "16.5",
+                    "transport": "wifi",
+                    "online": True,
+                    "agent_url": base_url,
+                    "token": "",
+                    "screen": {"width": 390, "height": 844},
+                }
+                events = []
+                done_ev = threading.Event()
+                sess_ref = {}
+
+                def _on_ev(ev):
+                    events.append(ev)
+                    if ev.get("type") == "human_checkpoint":
+                        threading.Timer(0.05, lambda: sess_ref["s"].confirm_human_checkpoint("已完成短信登录")).start()
+                    elif ev.get("type") == "finished":
+                        done_ev.set()
+
+                sess = re_agent.ReverseAgentSession(fm2, lambda: mock_dev, _on_ev)
+                sess_ref["s"] = sess
+                ok_start = sess.send_user_message(
+                    "帮我分析 X-Sign 并校验",
+                    {
+                        "provider": "openai_compat",
+                        "base_url": f"{base_url}/v1",
+                        "api_key": "sk-mock",
+                        "model": "gpt-4o",
+                        "vision": True,
+                        "max_steps": 8,
+                    },
+                )
+                self.assertTrue(ok_start)
+                self.assertTrue(done_ev.wait(timeout=15), f"Agent did not finish; events={events}")
+
+                etypes = [e.get("type") for e in events]
+                self.assertIn("screenshot", etypes)
+                self.assertIn("human_checkpoint", etypes)
+                self.assertIn("verify", etypes)
+                self.assertIn("evidence", etypes)
+                self.assertNotIn("error", etypes)
+                self.assertTrue(turn_counter["oai_saw_image_fallback"])
+                self.assertEqual(len(turn_counter["taps"]), 1)
+                self.assertAlmostEqual(turn_counter["taps"][0]["x"], 195.0, delta=1.0)
+                self.assertAlmostEqual(turn_counter["taps"][0]["y"], 422.0, delta=1.0)
+                verifies = [e for e in events if e.get("type") == "verify"]
+                self.assertEqual(len(verifies), 2)
+                self.assertFalse(verifies[0]["matched"])
+                self.assertTrue(verifies[1]["matched"])
+
+                rep_path = sess.toolbox.export_markdown_report(sess.last_goal, sess.last_summary)
+                self.assertTrue(os.path.isfile(rep_path))
+                rep_txt = read_text(rep_path)
+                self.assertIn("X-Sign MD5 1:1", rep_txt)
+                self.assertIn(expected_sig, rep_txt)
+
+                # 4. Qt UI card rendering & stylesheet smoke check
+                self.assertIn("AIWorkbenchPanel", gui_mod.build_apple_stylesheet(False))
+                self.assertIn("AICheckpointCard", gui_mod.build_apple_stylesheet(True))
+                if ai_workbench_ui.QT_BINDING is not None:
+                    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+                    app = ai_workbench_ui.QtWidgets.QApplication.instance() or ai_workbench_ui.QtWidgets.QApplication([])
+                    panel = ai_workbench_ui.AIWorkbenchPanel(fm2)
+                    try:
+                        panel.set_devices([mock_dev], primary_id=mock_dev["id"])
+                        for ev in events:
+                            panel._on_agent_event(ev)
+                        panel._on_agent_event({"type": "error", "message": "HTTP 401 unauthorized"})
+                        self.assertGreaterEqual(panel.timeline_lay.count(), 6)
+                    finally:
+                        panel.shutdown()
+                        panel.close()
+                        panel.deleteLater()
+                sess.toolbox.cleanup()
+                fm2.cleanup()
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+    def test_22_traffic_capture_and_ui(self):
+        """Verify upgraded mitm_capture_addon, built-in fallback HTTP proxy, LAN IP filter, shared REToolbox & Traffic UI."""
+        import gzip
+        import http.client
+        import http.server
+        import socketserver
+        import threading
+
+        mcp_dir = os.path.join(REPO_ROOT, "mcp_servers", "MuScrcpy")
+        if mcp_dir not in sys.path:
+            sys.path.insert(0, mcp_dir)
+
+        import drivers
+        import fleet
+        import mitm_capture_addon
+        import mobile_scrcpy_gui as gui_mod
+        import re_agent
+        import traffic_ui
+
+        # 1. LAN IP helper must reject VPN/Clash TUN fake-IP (198.18.0.0/15) & link-local
+        self.assertFalse(drivers._is_usable_lan_ipv4("198.18.0.1"))
+        self.assertFalse(drivers._is_usable_lan_ipv4("198.19.12.3"))
+        self.assertFalse(drivers._is_usable_lan_ipv4("169.254.10.20"))
+        self.assertFalse(drivers._is_usable_lan_ipv4("127.0.0.1"))
+        self.assertTrue(drivers._is_usable_lan_ipv4("192.168.0.201"))
+        self.assertTrue(drivers._is_usable_lan_ipv4("10.0.0.8"))
+
+        # 2. Upgraded mitm_capture_addon saves both .http and .resp.http + duration_ms + response_headers
+        class _MockHeaders:
+            def __init__(self, pairs):
+                self._pairs = list(pairs)
+
+            def items(self, multi=True):
+                return list(self._pairs)
+
+        class _MockReq:
+            method = "POST"
+            scheme = "https"
+            pretty_host = "api.demo.test"
+            host = "api.demo.test"
+            path = "/v1/login?sign=abc123"
+            pretty_url = "https://api.demo.test/v1/login?sign=abc123"
+            headers = _MockHeaders([("Content-Type", "application/json"), ("X-Sign", "abc123")])
+            raw_content = b'{"user":"muyang"}'
+            timestamp_start = 1000.100
+
+            def get_content(self, strict=False):
+                return self.raw_content
+
+        class _MockResp:
+            status_code = 200
+            reason = "OK"
+            headers = _MockHeaders([("Content-Type", "application/json; charset=utf-8"), ("X-Req-Id", "req-9")])
+            raw_content = b'{"ok":true,"token":"tok_xyz"}'
+            timestamp_end = 1000.155
+
+            def get_content(self, strict=False):
+                return self.raw_content
+
+        class _MockFlow:
+            request = _MockReq()
+            response = _MockResp()
+
+        with tempfile.TemporaryDirectory() as td:
+            addon = mitm_capture_addon.IosReCaptureAddon()
+            addon.capture_dir = td
+            addon.response(_MockFlow())
+            with open(os.path.join(td, "flows.jsonl"), "r", encoding="utf-8") as fh:
+                rec = json.loads(fh.readline())
+            self.assertEqual(rec["scheme"], "https")
+            self.assertEqual(rec["duration_ms"], 55)
+            self.assertEqual(rec["content_type"], "application/json")
+            self.assertEqual(rec["response_headers"]["X-Req-Id"], "req-9")
+            self.assertTrue(os.path.isfile(rec["raw_http_path"]))
+            self.assertTrue(os.path.isfile(rec["raw_resp_path"]))
+
+            # 3. End-to-end real HTTP capture via built-in zero-dep FallbackHttpProxyServer
+            class _OriginHandler(http.server.BaseHTTPRequestHandler):
+                def log_message(self, fmt, *args):
+                    pass
+
+                def do_POST(self):
+                    ln = int(self.headers.get("Content-Length") or 0)
+                    _ = self.rfile.read(ln) if ln > 0 else b""
+                    payload = gzip.compress(json.dumps({"ok": True, "sign_valid": True, "echo": self.path}).encode("utf-8"))
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Content-Encoding", "gzip")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+
+            class _ReuseSrv(socketserver.TCPServer):
+                allow_reuse_address = True
+
+            origin = _ReuseSrv(("127.0.0.1", 0), _OriginHandler)
+            origin_port = origin.server_address[1]
+            ot = threading.Thread(target=origin.serve_forever, daemon=True)
+            ot.start()
+
+            cap_dir = os.path.join(td, "live_cap")
+            mgr = drivers.MitmCaptureManager()
+            try:
+                st = mgr.start(capture_dir=cap_dir, port=0, exclude_hosts=[], prefer_fallback=True)
+                self.assertTrue(st["ok"], f"Fallback proxy start failed: {st}")
+                self.assertEqual(st["engine"], "builtin_http")
+                self.assertTrue(mgr.is_running())
+                p_port = st["port"]
+
+                def _send_via_proxy():
+                    conn = http.client.HTTPConnection("127.0.0.1", p_port, timeout=5)
+                    try:
+                        conn.request(
+                            "POST",
+                            f"http://127.0.0.1:{origin_port}/api/v2/check?sign=deadbeef",
+                            body=b'{"uid":42,"action":"verify"}',
+                            headers={
+                                "Host": f"127.0.0.1:{origin_port}",
+                                "Content-Type": "application/json",
+                                "X-Custom-Token": "tok42",
+                            },
+                        )
+                        r = conn.getresponse()
+                        return r.status, r.read()
+                    finally:
+                        conn.close()
+
+                st_code, raw_gz = _send_via_proxy()
+                self.assertEqual(st_code, 200)
+                self.assertEqual(json.loads(gzip.decompress(raw_gz).decode("utf-8"))["sign_valid"], True)
+
+                listed = mgr.list_flows(limit=10)
+                self.assertTrue(listed["ok"])
+                self.assertEqual(listed["count"], 1)
+                flow = listed["flows"][0]
+                self.assertEqual(flow["method"], "POST")
+                self.assertEqual(flow["status_code"], 200)
+                self.assertIn("sign=deadbeef", flow["full_path"])
+
+                detail = mgr.read_flow_detail(flow)
+                self.assertIn('"uid": 42', detail["request_body"])
+                self.assertIn('"sign_valid": true', detail["response_body"])
+                self.assertIn("curl -X POST", detail["curl"])
+                self.assertIn("X-Custom-Token: tok42", detail["curl"])
+
+                # Shared MitmCaptureManager visibility in REToolbox (and cleanup must not kill external mgr)
+                fm = fleet.FleetManager()
+                tb = re_agent.REToolbox(fm, lambda: None, os.path.join(td, "sess"), lambda _e: None, mitm_mgr=mgr)
+                insp = tb._tool_traffic_inspect({"keyword": "deadbeef"})
+                self.assertTrue(insp["ok"])
+                self.assertEqual(insp["matched_count"], 1)
+                tb.cleanup()
+                self.assertTrue(mgr.is_running(), "REToolbox.cleanup() must not stop externally owned MitmCaptureManager")
+                fm.cleanup()
+
+                # Verify pause filter blocks subsequent capture
+                mgr.update_filter(paused=True)
+                st_code2, _ = _send_via_proxy()
+                self.assertEqual(st_code2, 200)
+                self.assertEqual(mgr.list_flows(limit=10)["count"], 1)
+
+                # 4. Qt TrafficCapturePanel live polling + filter + AI prompt handoff smoke test
+                self.assertIn("TrafficTable", gui_mod.build_apple_stylesheet(False))
+                self.assertIn("TrafficTabs", gui_mod.build_apple_stylesheet(True))
+                if traffic_ui.QT_BINDING is not None:
+                    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+                    app = traffic_ui.QtWidgets.QApplication.instance() or traffic_ui.QtWidgets.QApplication([])
+                    sent_prompts = []
+                    panel = traffic_ui.TrafficCapturePanel(
+                        mitm_mgr=mgr,
+                        on_send_to_ai=lambda p: sent_prompts.append(p),
+                        skip_startup_timers=True,
+                    )
+                    try:
+                        panel._poll_new_flows()
+                        self.assertEqual(panel.table.rowCount(), 1)
+                        panel.table.selectRow(0)
+                        self.assertIn("sign_valid", panel.view_resp.toPlainText())
+                        self.assertIn("curl -X POST", panel.view_curl.toPlainText())
+                        panel._send_selected_to_ai()
+                        self.assertEqual(len(sent_prompts), 1)
+                        self.assertIn("deadbeef", sent_prompts[0])
+                        panel.edit_search.setText("nonexistent_host_xyz")
+                        self.assertEqual(panel.table.rowCount(), 0)
+                        panel.edit_search.setText("check")
+                        self.assertEqual(panel.table.rowCount(), 1)
+                        panel.action_clear_flows()
+                        self.assertEqual(panel.table.rowCount(), 0)
+                    finally:
+                        panel.shutdown()
+                        panel.close()
+                        panel.deleteLater()
+            finally:
+                mgr.stop()
+                self.assertFalse(mgr.is_running())
+                origin.shutdown()
+                origin.server_close()
+
+    def test_23_muproxy_go_engine_pro_features(self):
+        """Verify self-developed Go muproxy-core HTTPS MITM, cert portal, Map Local, Replay, Breakpoint, Protobuf & Diff."""
+        import http.client
+        import http.server
+        import socketserver
+        import ssl
+        import struct
+        import threading
+        import time
+
+        mcp_dir = os.path.join(REPO_ROOT, "mcp_servers", "MuScrcpy")
+        if mcp_dir not in sys.path:
+            sys.path.insert(0, mcp_dir)
+
+        import drivers
+        import muproxy_utils
+
+        # 1. Verify schemaless Protobuf + gRPC wire-format decoder
+        # Construct protobuf: field 1 (varint) = 10086, field 2 (string) = "muyang", field 3 (nested msg { field 1 = "sig99" })
+        def _varint(v):
+            out = bytearray()
+            while True:
+                b = v & 0x7F
+                v >>= 7
+                if v:
+                    out.append(b | 0x80)
+                else:
+                    out.append(b)
+                    return bytes(out)
+
+        inner_pb = b"\x0a\x05sig99"
+        pb_raw = b"\x08" + _varint(10086) + b"\x12\x06muyang" + b"\x1a" + _varint(len(inner_pb)) + inner_pb
+        ok_pb, pb_txt = muproxy_utils.decode_protobuf_raw(pb_raw)
+        self.assertTrue(ok_pb)
+        self.assertIn("10086", pb_txt)
+        self.assertIn("muyang", pb_txt)
+        self.assertIn("sig99", pb_txt)
+
+        grpc_raw = b"\x00" + struct.pack(">I", len(pb_raw)) + pb_raw
+        ok_grpc, grpc_txt = muproxy_utils.decode_protobuf_raw(grpc_raw)
+        self.assertTrue(ok_grpc)
+        self.assertIn("gRPC frame stripped", grpc_txt)
+        self.assertIn("sig99", grpc_txt)
+
+        # 2. Verify 2-flow Diff & AI prompt builder
+        fa = {"flow_id": "flow-1", "method": "POST", "url": "https://api.test/v1?page=1&sign=aaa", "status_code": 200}
+        fb = {"flow_id": "flow-2", "method": "POST", "url": "https://api.test/v1?page=1&sign=bbb", "status_code": 200}
+        da = {"request_headers": {"X-Argus": "v1", "User-Agent": "iOS"}, "request_body": '{"uid":1,"ts":100}'}
+        db = {"request_headers": {"X-Argus": "v2", "User-Agent": "iOS"}, "request_body": '{"uid":1,"ts":200}'}
+        diff_res = muproxy_utils.diff_flows(fa, da, fb, db)
+        self.assertEqual(set(diff_res["dynamic_candidates"]), {"Query.sign", "Header.X-Argus", "Body.ts"})
+        ai_prompt = muproxy_utils.build_diff_ai_prompt(diff_res)
+        self.assertIn("Query.sign", ai_prompt)
+        self.assertIn("Header.X-Argus", ai_prompt)
+
+        # 3. Verify pure-Python ISO QR matrix
+        qrm = muproxy_utils.generate_qr_matrix("http://192.168.0.201:8080/cert")
+        self.assertGreaterEqual(len(qrm), 25)
+        self.assertEqual(len(qrm), len(qrm[0]))
+        self.assertTrue(qrm[0][0] and qrm[0][6] and qrm[6][0])
+
+        # 4. Build/locate self-developed Go `muproxy-core` & test live self-test + E2E features
+        muproxy_bin = drivers.ensure_muproxy_core_built()
+        if not muproxy_bin:
+            self.skipTest("Go compiler & prebuilt muproxy-core not present in this environment")
+
+        st_run = subprocess.run([muproxy_bin, "--self-test"], capture_output=True, text=True, timeout=20)
+        self.assertEqual(st_run.returncode, 0, st_run.stderr)
+        st_json = json.loads(st_run.stdout.strip())
+        self.assertTrue(st_json["ok"])
+        self.assertEqual(st_json["engine"], "muproxy_go")
+        self.assertEqual(st_json["https_mitm"], "pass")
+
+        seen_requests = []
+
+        class _TestOrigin(http.server.BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                pass
+
+            def do_POST(self):
+                ln = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(ln).decode("utf-8", errors="replace") if ln > 0 else ""
+                seen_requests.append({"path": self.path, "headers": dict(self.headers.items()), "body": body})
+                out = json.dumps({"ok": True, "echo_body": body, "bp_hdr": self.headers.get("X-BP-Edited", "")}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+        class _ReuseTCP(socketserver.TCPServer):
+            allow_reuse_address = True
+
+        origin = _ReuseTCP(("127.0.0.1", 0), _TestOrigin)
+        origin_port = origin.server_address[1]
+        threading.Thread(target=origin.serve_forever, daemon=True).start()
+
+        mgr = drivers.MitmCaptureManager()
+        with tempfile.TemporaryDirectory() as td:
+            try:
+                res = mgr.start(capture_dir=td, port=0, exclude_hosts=[])
+                self.assertTrue(res["ok"], f"muproxy-core failed: {res}")
+                self.assertEqual(res["engine"], "muproxy_go")
+                self.assertTrue(res["https_decrypt"])
+                p_port = res["port"]
+
+                # 4a. Cert Portal & iOS .mobileconfig endpoints
+                c = http.client.HTTPConnection("127.0.0.1", p_port, timeout=5)
+                try:
+                    c.request("GET", "/cert")
+                    r = c.getresponse()
+                    self.assertEqual(r.status, 200)
+                    self.assertIn("MuProxy Root CA", r.read().decode("utf-8"))
+                    c.close()
+
+                    c = http.client.HTTPConnection("127.0.0.1", p_port, timeout=5)
+                    c.request("GET", "/muproxy.mobileconfig")
+                    r2 = c.getresponse()
+                    self.assertEqual(r2.status, 200)
+                    self.assertIn("com.apple.security.root", r2.read().decode("utf-8"))
+                finally:
+                    c.close()
+
+                # 4b. Map Local Mock rule
+                mgr.set_rewrite_rules([{
+                    "name": "mock-vip",
+                    "enabled": True,
+                    "phase": "map_local",
+                    "host_pattern": "127.0.0.1",
+                    "path_pattern": "/vip_status",
+                    "mock_status": 200,
+                    "mock_body": '{"vip":true,"level":99}',
+                }])
+                c = http.client.HTTPConnection("127.0.0.1", p_port, timeout=5)
+                try:
+                    c.request("GET", f"http://127.0.0.1:{origin_port}/vip_status", headers={"Host": f"127.0.0.1:{origin_port}"})
+                    rm = c.getresponse()
+                    self.assertEqual(rm.status, 200)
+                    self.assertEqual(json.loads(rm.read().decode("utf-8"))["level"], 99)
+                finally:
+                    c.close()
+
+                # 4c. Live Request Replay via Control API
+                rep = mgr.replay_request(
+                    "POST",
+                    f"http://127.0.0.1:{origin_port}/replay_test",
+                    headers={"Content-Type": "application/json", "X-Replay-Check": "yes"},
+                    body='{"replayed":1}',
+                )
+                self.assertTrue(rep["ok"], f"Replay failed: {rep}")
+                self.assertEqual(rep["flow"]["status_code"], 200)
+                self.assertTrue(rep["flow"]["replayed"])
+                self.assertEqual(json.loads(rep["response_body"])["echo_body"], '{"replayed":1}')
+
+                # 4d. Live Interactive Breakpoint pause -> edit -> continue!
+                mgr.set_breakpoint_rules([{
+                    "name": "bp-post",
+                    "enabled": True,
+                    "host_pattern": "127.0.0.1",
+                    "path_pattern": "/bp_target",
+                    "method": "POST",
+                    "break_request": True,
+                    "break_response": False,
+                }])
+                bp_result = {}
+
+                def _client_call():
+                    cc = http.client.HTTPConnection("127.0.0.1", p_port, timeout=8)
+                    try:
+                        cc.request(
+                            "POST",
+                            f"http://127.0.0.1:{origin_port}/bp_target",
+                            body=b'{"orig":true}',
+                            headers={"Host": f"127.0.0.1:{origin_port}", "Content-Type": "application/json"},
+                        )
+                        rr = cc.getresponse()
+                        bp_result["status"] = rr.status
+                        bp_result["body"] = rr.read().decode("utf-8")
+                    finally:
+                        cc.close()
+
+                t_cli = threading.Thread(target=_client_call, daemon=True)
+                t_cli.start()
+
+                pending = []
+                for _ in range(40):
+                    pending = mgr.list_pending_breakpoints()
+                    if pending:
+                        break
+                    time.sleep(0.05)
+                self.assertEqual(len(pending), 1, "Breakpoint did not pause in-flight request")
+                bp = pending[0]
+                self.assertEqual(bp["phase"], "request")
+                edited_hdrs = dict(bp["headers"])
+                edited_hdrs["X-BP-Edited"] = "patched_live"
+                res_bp = mgr.resolve_breakpoint(bp["id"], action="continue", headers=edited_hdrs, body='{"patched":true}')
+                self.assertTrue(res_bp.get("ok"))
+
+                t_cli.join(timeout=5)
+                self.assertEqual(bp_result.get("status"), 200)
+                parsed_bp = json.loads(bp_result.get("body") or "{}")
+                self.assertEqual(parsed_bp.get("bp_hdr"), "patched_live")
+                self.assertEqual(parsed_bp.get("echo_body"), '{"patched":true}')
+            finally:
+                mgr.stop()
+                origin.shutdown()
+                origin.server_close()
+
+    def test_24_proxypin_protocols_ccswitch_mcp_and_ui(self):
+        """Verify SOCKS5/WS-frames/H3 in MuProxy, CC-Switch discovery parser, 14-tool MCP bridge, X509 hash, and collapsible UI + Toolbox."""
+        mcp_dir = os.path.join(REPO_ROOT, "mcp_servers", "MuScrcpy")
+        if mcp_dir not in sys.path:
+            sys.path.insert(0, mcp_dir)
+
+        import drivers
+        import mcp_bridge
+        import mobile_scrcpy_gui as gui_mod
+        import re_agent
+
+        # 1. MuProxy v2 Go engine self-test (HTTPS MITM + Same-Port SOCKS5 + RFC6455 WS Frames + H3 Alt-Svc Downgrade)
+        bin_path = drivers.find_muproxy_core()
+        if not bin_path:
+            self.skipTest("Go compiler & prebuilt muproxy-core not present in this environment")
+        self.assertTrue(os.path.isfile(bin_path), "muproxy-core binary missing")
+        st_proc = subprocess.run([bin_path, "--self-test"], capture_output=True, text=True, timeout=30)
+        self.assertEqual(st_proc.returncode, 0, f"muproxy-core --self-test failed: {st_proc.stderr}")
+        st_json = json.loads(st_proc.stdout.strip())
+        self.assertTrue(st_json.get("ok"))
+        self.assertEqual(st_json.get("socks5_mitm"), "pass")
+        self.assertEqual(st_json.get("ws_frames"), "pass")
+        self.assertEqual(st_json.get("h3_downgraded") or st_json.get("h3_downgrade"), "pass")
+
+        # 2. Pure-Python / OpenSSL Android System CA subject_hash_old parity
+        ca_pem = drivers.ensure_muproxy_ca_cert()
+        self.assertTrue(ca_pem and os.path.isfile(ca_pem))
+        h_val = drivers.compute_x509_subject_hash_old(ca_pem)
+        self.assertRegex(h_val, r"^[0-9a-f]{8}$")
+        if shutil.which("openssl"):
+            ossl = subprocess.run(
+                ["openssl", "x509", "-inform", "PEM", "-subject_hash_old", "-noout", "-in", ca_pem],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            if ossl.returncode == 0 and ossl.stdout.strip():
+                self.assertEqual(h_val, ossl.stdout.strip().splitlines()[0].strip())
+
+        # 3. CC-Switch / Codex TOML + OpenAI /v1/responses SSE parser
+        sample_toml = '''
+model_provider = "OpenAI"
+model = "gpt-5.4"
+
+[model_providers.OpenAI]
+name = "OpenAI"
+base_url = "https://relay.example.test/v1"
+wire_api = "responses"
+'''
+        b_url, a_key, mod, w_api, _ = re_agent._extract_codex_profile_fields(
+            sample_toml, {"OPENAI_API_KEY": "sk-dummy-unit-key"}
+        )
+        self.assertEqual(b_url, "https://relay.example.test/v1")
+        self.assertEqual(a_key, "sk-dummy-unit-key")
+        self.assertEqual(mod, "gpt-5.4")
+        self.assertEqual(w_api, "responses")
+
+        sse_sample = (
+            'event: response.created\n'
+            'data: {"type":"response.created","response":{"id":"r1"}}\n\n'
+            'event: response.completed\n'
+            'data: {"type":"response.completed","response":{"id":"r1","output":[{"type":"message","content":[{"type":"output_text","text":"OK"}]}]}}\n\n'
+        )
+        parsed_sse = re_agent._parse_sse_json_payload(sse_sample)
+        self.assertIsInstance(parsed_sse, dict)
+        self.assertEqual(parsed_sse["output"][0]["content"][0]["text"], "OK")
+
+        # 4. Full-Stack 14-tool MCP Streamable HTTP Server & Dispatcher
+        disp = mcp_bridge.MuScrcpyMcpDispatcher()
+        srv = mcp_bridge.LiveMcpHttpServer(disp, port=0)
+        srv_info = srv.start()
+        try:
+            self.assertTrue(srv_info["ok"])
+            ok1, r_init = mcp_bridge._forward_to_live_gui(
+                {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}, srv.port
+            )
+            ok2, r_tools = mcp_bridge._forward_to_live_gui(
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}, srv.port
+            )
+            ok3, r_px = mcp_bridge._forward_to_live_gui(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "tools/call",
+                    "params": {"name": "muscrcpy_proxy_control", "arguments": {"action": "status"}},
+                },
+                srv.port,
+            )
+            self.assertTrue(ok1 and ok2 and ok3)
+            self.assertEqual(r_init["result"]["serverInfo"]["name"], "muscrcpy-mcp")
+            self.assertEqual(len(r_tools["result"]["tools"]), 14)
+            px_payload = json.loads(r_px["result"]["content"][0]["text"])
+            self.assertTrue(px_payload["ok"])
+        finally:
+            srv.stop()
+
+        # 5. Qt Collapsible Left Sidebar + Codec Toolbox + WS Frame Dissector Smoke Test
+        if gui_mod.QT_BINDING is not None:
+            os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+            app = gui_mod.QtWidgets.QApplication.instance() or gui_mod.QtWidgets.QApplication([])
+            win = gui_mod.MobileScrcpyWindow(app_ref=app, skip_startup_timers=True)
+            try:
+                self.assertEqual(win.sidebar.width(), 192)
+                win.action_toggle_sidebar_collapse(True, persist=False)
+                self.assertEqual(win.sidebar.width(), 58)
+                self.assertEqual(win.nav_devices.text(), "")
+                win.action_toggle_sidebar_collapse(False, persist=False)
+                self.assertEqual(win.sidebar.width(), 192)
+                self.assertIn("设备管理", win.nav_devices.text())
+
+                # Codec Toolbox checks
+                win.switch_workspace_page(2)
+                tb = win.toolbox_panel
+                tb.edit_in.setPlainText("muyang=100%")
+                tb.run_transform("b64_enc")
+                self.assertEqual(tb.edit_out.toPlainText().strip(), "bXV5YW5nPTEwMCU=")
+                tb._swap_io()
+                tb.run_transform("b64_dec")
+                self.assertEqual(tb.edit_out.toPlainText().strip(), "muyang=100%")
+                tb.edit_hmac_key.setText("secret_k")
+                tb.run_transform("hmac_sha256")
+                self.assertIn("小写 Hex:", tb.edit_out.toPlainText())
+
+                # Zero-residue physical capture log deletion (single-row delete + clear all)
+                with tempfile.TemporaryDirectory() as cap_td:
+                    f1_req = os.path.join(cap_td, "flow-001.req.http")
+                    f1_resp = os.path.join(cap_td, "flow-001.resp.http")
+                    f1_ws = os.path.join(cap_td, "flow-001.ws.jsonl")
+                    f2_req = os.path.join(cap_td, "flow-002.req.http")
+                    for fp in (f1_req, f1_resp, f1_ws, f2_req):
+                        with open(fp, "w", encoding="utf-8") as fh:
+                            fh.write("HTTP/1.1 200 OK\r\n\r\npayload")
+                    rec1 = {"flow_id": "flow-001", "method": "WS", "host": "a.test", "full_path": "/ws", "status_code": 101, "raw_http_path": f1_req, "raw_resp_path": f1_resp, "ws_frames_path": f1_ws}
+                    rec2 = {"flow_id": "flow-002", "method": "GET", "host": "b.test", "full_path": "/ping", "status_code": 200, "raw_http_path": f2_req}
+                    idx_file = os.path.join(cap_td, "flows.jsonl")
+                    with open(idx_file, "w", encoding="utf-8") as fh:
+                        fh.write(json.dumps(rec1) + "\n" + json.dumps(rec2) + "\n")
+
+                    win.mitm._capture_dir = cap_td
+                    win.traffic_panel._last_capture_dir = cap_td
+                    win.traffic_panel._poll_new_flows()
+                    self.assertEqual(win.traffic_panel.table.rowCount(), 2)
+
+                    # Delete row 0 -> f1_req, f1_resp, f1_ws physically deleted from disk, f2_req retained
+                    win.traffic_panel.table.selectRow(0)
+                    win.traffic_panel.action_delete_selected_flow()
+                    self.assertFalse(os.path.exists(f1_req))
+                    self.assertFalse(os.path.exists(f1_resp))
+                    self.assertFalse(os.path.exists(f1_ws))
+                    self.assertTrue(os.path.exists(f2_req))
+
+                    # Clear all flows (trash button) -> f2_req & flows.jsonl physically deleted from disk!
+                    win.traffic_panel.action_clear_flows()
+                    self.assertFalse(os.path.exists(f2_req))
+                    self.assertFalse(os.path.exists(idx_file))
+            finally:
+                win._reap_timer.stop()
+                win.traffic_panel.shutdown()
+                win.ai_panel.shutdown()
+                win.mitm.stop()
+                win.fleet.cleanup()
+                win.close()
+                win.deleteLater()
+
+    def test_25_ai_header_priority_diff_and_failover(self):
+        muscrcpy_dir = os.path.join(REPO_ROOT, "mcp_servers", "MuScrcpy")
+        if muscrcpy_dir not in sys.path:
+            sys.path.insert(0, muscrcpy_dir)
+        import re_agent
+        import traffic_ui
+
+        # 1. Verify format_flow_for_ai_prompt prioritizes signature/trace/custom headers and preserves >19 headers
+        hdrs_a = {f"Header-Generic-{i:02d}": f"val{i}" for i in range(16)}
+        hdrs_a.update(
+            {
+                "Add-To-Queue-Millis": "1797606652500",
+                "Data4-Sent-Millis": "1797606652501",
+                "User-C": "5aS05p2h",
+                "User-D": "Nkyv4uuFZaF5WGc9ZLBDcg==",
+                "X-Nr-Trace-Id": "1797606652501_11111111_Yzhi",
+                "X-Nr-Sign": "0123456789abcdef0123456789abcdef",
+            }
+        )
+        flow_a = {
+            "flow_id": "flow-000101",
+            "method": "GET",
+            "url": "https://gw.m.163.com/nc/api/v2/article/preload/DOC1/full",
+            "host": "gw.m.163.com",
+            "status_code": 200,
+            "duration_ms": 88,
+            "proto": "HTTP/2.0",
+        }
+        ai_prompt = traffic_ui.format_flow_for_ai_prompt(flow_a, {"request_headers": hdrs_a})
+        self.assertIn("共 22 项", ai_prompt)
+        self.assertIn("X-Nr-Sign: 0123456789abcdef0123456789abcdef", ai_prompt)
+        self.assertIn("X-Nr-Trace-Id: 1797606652501_11111111_Yzhi", ai_prompt)
+        self.assertIn("HTTP/2.0", ai_prompt)
+        # High-priority sign header must appear ahead of generic headers
+        self.assertLess(ai_prompt.index("X-Nr-Sign:"), ai_prompt.index("Header-Generic-00:"))
+
+        # 2. Verify REToolbox.traffic_inspect + traffic_diff retain all 22 headers (including .http fallback)
+        with tempfile.TemporaryDirectory() as sess_td:
+            cap_dir = os.path.join(sess_td, "capture")
+            os.makedirs(cap_dir, exist_ok=True)
+            raw_b_path = os.path.join(cap_dir, "flow-000102.http")
+            hdrs_b = dict(hdrs_a)
+            hdrs_b["Add-To-Queue-Millis"] = "1797606659990"
+            hdrs_b["Data4-Sent-Millis"] = "1797606659991"
+            hdrs_b["X-Nr-Trace-Id"] = "1797606659991_22222222_Yzhi"
+            hdrs_b["X-Nr-Sign"] = "fedcba9876543210fedcba9876543210"
+            raw_lines = ["GET https://gw.m.163.com/nc/api/v2/article/preload/DOC2/full HTTP/1.1"] + [
+                f"{k}: {v}" for k, v in hdrs_b.items()
+            ]
+            with open(raw_b_path, "w", encoding="utf-8") as fh:
+                fh.write("\r\n".join(raw_lines) + "\r\n\r\n")
+
+            rec_a = {**flow_a, "request_headers": hdrs_a}
+            rec_b = {
+                "flow_id": "flow-000102",
+                "method": "GET",
+                "url": "https://gw.m.163.com/nc/api/v2/article/preload/DOC2/full",
+                "host": "gw.m.163.com",
+                "status_code": 200,
+                "raw_http_path": raw_b_path,  # No inline request_headers -> tests .http fallback
+            }
+            with open(os.path.join(cap_dir, "flows.jsonl"), "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(rec_a) + "\n" + json.dumps(rec_b) + "\n")
+
+            tb = re_agent.REToolbox(fleet_mgr=None, get_device_fn=lambda: None, session_dir=sess_td, emit_fn=lambda _e: None)
+            try:
+                insp = tb.execute("traffic_inspect", {"host": "gw.m.163.com"})
+                self.assertTrue(insp["ok"])
+                self.assertEqual(insp["matched_count"], 2)
+                for item in insp["items"]:
+                    self.assertEqual(len(item["headers"]), 22)
+                    self.assertIn("X-Nr-Trace-Id", item["headers"])
+                    self.assertIn("X-Nr-Sign", item["headers"])
+
+                diff = tb.execute("traffic_diff", {"index_a": 0, "index_b": 1})
+                self.assertTrue(diff["ok"])
+                changed_names = {c["field"] for c in diff["changing_fields"]}
+                static_names = {s["field"] for s in diff["static_fields"]}
+                self.assertEqual(
+                    changed_names,
+                    {"header:Add-To-Queue-Millis", "header:Data4-Sent-Millis", "header:X-Nr-Trace-Id", "header:X-Nr-Sign"},
+                )
+                self.assertIn("header:User-C", static_names)
+                self.assertIn("header:User-D", static_names)
+                self.assertEqual(diff["static_field_count"], 18)
+            finally:
+                tb.cleanup()
+
+        # 3. Verify transient gateway overload classifier
+        self.assertTrue(re_agent.ReverseAgentSession._is_transient_gateway_error(RuntimeError("HTTP 503: system cpu overloaded")))
+        self.assertFalse(re_agent.ReverseAgentSession._is_transient_gateway_error(RuntimeError("HTTP 401: invalid api key")))
+
+    def test_26_streaming_thinking_effort_markdown_and_composer(self):
+        muscrcpy_dir = os.path.join(REPO_ROOT, "mcp_servers", "MuScrcpy")
+        if muscrcpy_dir not in sys.path:
+            sys.path.insert(0, muscrcpy_dir)
+        import ai_workbench_ui
+        import fleet
+        import re_agent
+
+        # 1. Reasoning effort normalization & profile update persistence
+        self.assertEqual(re_agent.normalize_reasoning_effort("max"), "xhigh")
+        self.assertEqual(re_agent.normalize_reasoning_effort("none"), "off")
+        self.assertEqual(re_agent.get_reasoning_effort_label("xhigh"), "超高")
+        with tempfile.TemporaryDirectory() as td:
+            cfg_p = os.path.join(td, "ai_store.json")
+            re_agent.save_ai_store(
+                {
+                    "version": 2,
+                    "active_id": "p1",
+                    "providers": [{"id": "p1", "name": "Claude Test", "provider": "anthropic", "api_key": "k", "model": "claude-sonnet-4-6"}],
+                },
+                path=cfg_p,
+            )
+            updated = re_agent.update_active_model_or_effort(
+                model="claude-opus-4-8",
+                reasoning_effort="low",
+                available_models=["claude-opus-4-8", "claude-sonnet-4-6"],
+                path=cfg_p,
+            )
+            self.assertEqual(updated["model"], "claude-opus-4-8")
+            self.assertEqual(updated["reasoning_effort"], "low")
+            cands = re_agent.get_candidate_models_for_profile(updated)
+            self.assertEqual(cands[0], "claude-opus-4-8")
+            self.assertIn("claude-sonnet-4-6", cands)
+
+        # 2. Streaming <think> splitter across fragmented chunk boundaries
+        events = []
+        flt = re_agent._ThinkStreamFilter(lambda kind, d: events.append((kind, d)))
+        for ch in ("<thi", "nk>推演 AES", " 分组长度</th", "ink>\n最终结论：**AES-GCM**"):
+            flt.feed(ch)
+        flt.flush()
+        self.assertEqual("".join(flt.thinking_parts), "推演 AES 分组长度")
+        self.assertEqual("".join(flt.text_parts), "最终结论：**AES-GCM**")
+
+        # 3. GFM Markdown -> Qt HTML renderer (tables, fenced code blocks, C++/ObjC <NSString *> escaping)
+        sample_md = (
+            "### 协议分析\n\n"
+            "类型 `NSArray<NSString *>` 安全转义：\n\n"
+            "| 字段 | 结论 |\n"
+            "|---|---|\n"
+            "| `User-C` | **头条** |\n\n"
+            "```python\nimport base64\nprint(base64.b64decode('5aS05p2h'))\n```"
+        )
+        rendered = ai_workbench_ui.markdown_to_qt_html(sample_md, is_dark=True)
+        self.assertIn("<table", rendered)
+        self.assertIn("NSArray&lt;NSString *&gt;", rendered)
+        self.assertIn("<b>头条</b>", rendered)
+        self.assertIn("PYTHON", rendered)
+
+        # 4. Offscreen Qt Composer Model/Effort Pills + Thinking Accordion Auto-Collapse
+        if ai_workbench_ui.QT_BINDING is not None:
+            os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+            app = ai_workbench_ui.QtWidgets.QApplication.instance() or ai_workbench_ui.QtWidgets.QApplication([])
+            fm = fleet.FleetManager()
+            panel = ai_workbench_ui.AIWorkbenchPanel(fm)
+            try:
+                self.assertIn("思考:", panel.btn_effort_pill.text())
+                panel._on_agent_event({"type": "turn_start", "model": "claude-opus-4-8", "effort": "high", "effort_label": "高"})
+                panel._on_agent_event({"type": "thinking_delta", "delta": "先对比两条请求头差异..."})
+                turn_card = panel._active_turn_card
+                self.assertIsNotNone(turn_card)
+                self.assertFalse(turn_card.thinking_widget.isHidden())
+                self.assertTrue(turn_card.thinking_widget._expanded)
+                panel._on_agent_event({"type": "text_delta", "delta": "## 结论\n动态头共 **3** 项。"})
+                # Thinking block auto-collapses once answer starts streaming
+                self.assertFalse(turn_card.thinking_widget._expanded)
+                panel._on_agent_event({"type": "assistant", "text": "## 结论\n动态头共 **3** 项。", "thinking": "先对比两条请求头差异...", "streamed": True})
+                self.assertNotIn("1/18", panel.lbl_status.text())
+            finally:
+                panel.shutdown()
+                fm.cleanup()
+                panel.close()
+                panel.deleteLater()
 
 
 if __name__ == "__main__":

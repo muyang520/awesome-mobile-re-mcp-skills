@@ -16,7 +16,7 @@ All Python triage parsers (`apk_packer_detector.py`, `elf_so_triage.py`, `macho_
 
 If you discover a security flaw in any bundled script (such as denial-of-service via crafted ELF/Mach-O/ZIP headers, command injection in `install.py`, or unsafe MCP configuration defaults):
 
-1. Please open a GitHub Security Advisory on `https://github.com/muyang520/awesome-mobile-re-mcp-skills/security/advisories/new` (or contact the maintainer via GitHub `@muyang520`) rather than posting exploit details in a public issue.
+1. Please open a GitHub Security Advisory on `https://github.com/muyang520/MuReverse-Mobile-AI-Agent/security/advisories/new` (or contact the maintainer via GitHub `@muyang520`) rather than posting exploit details in a public issue.
 2. Include a minimal reproducer (synthetic header bytes or command invocation) and affected OS/Python version.
 
 ## Authorized Security Research Policy
